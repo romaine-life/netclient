@@ -27,11 +27,11 @@ It was agent-tools' `netclient` package until shared packages got repositories o
 ## Using it
 
 ```text
-require github.com/romaine-life/netclient v0.1.0
+require forgejo.romaine.life/romaine-life/netclient v0.1.1
 ```
 
 ```go
-import "github.com/romaine-life/netclient"
+import "forgejo.romaine.life/romaine-life/netclient"
 
 resp, err := netclient.Client().Get(url)            // the shared client, retries to stderr
 c := netclient.New(netclient.Options{Log: logLine}) // a background tool's own log
