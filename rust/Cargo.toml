@@ -1,0 +1,33 @@
+[package]
+name = "netclient"
+version = "0.1.0"
+edition = "2024"
+description = "The HTTP client home tools use for calls that leave the machine, built for slow, lossy links, as the Go package is"
+license = "MIT"
+repository = "https://forgejo.romaine.life/romaine-life/netclient"
+publish = false
+
+[dependencies]
+bytes = "1.11"
+# A gzip answer is unpacked as Go's transport unpacks it, when the client asked for it.
+flate2 = "1.1"
+futures = { version = "0.3", default-features = false, features = ["async-await", "std", "executor"] }
+http = "1.3"
+http-body-util = "0.1.3"
+hyper = { version = "1.8", features = ["client", "http1"] }
+hyper-util = { version = "0.1.17", features = ["tokio"] }
+fastrand = "2.3"
+# TLS as tuimail has it: rustls on ring, trusting what Windows trusts, as Go's verifier did.
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+# Keep-alive probes every 30 s, as Go's dialer sets them.
+socket2 = "0.6"
+tokio = { version = "1.53.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+url = "2.5"
+
+# A refused loopback connection fails at once, as Go's dialer has it (conn.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinSock"] }
+
+[dev-dependencies]

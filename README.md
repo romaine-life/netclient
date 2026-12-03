@@ -37,10 +37,52 @@ resp, err := netclient.Client().Get(url)            // the shared client, retrie
 c := netclient.New(netclient.Options{Log: logLine}) // a background tool's own log
 ```
 
+**Rust** (`netclient`, by git tag): a Go module and a Rust crate (`rust/`) with the same
+behavior, taken as [logline](https://forgejo.romaine.life/romaine-life/logline) is. The Go
+goes when its last Go importer has converted
+([ATT-52](https://openproject.home.romaine.life/wp/ATT-52)).
+
+```toml
+netclient = { git = "https://forgejo.romaine.life/romaine-life/netclient", tag = "v0.1.2" }
+```
+
+```rust
+let resp = netclient::client().get(url)?; // the shared client, retries to stderr
+let c = netclient::Client::new(netclient::Options { log: Some(log_line), ..Default::default() });
+let resp = c.send(netclient::Request::post(url, "application/json", body).idempotent())?;
+```
+
+| Go | Rust |
+| --- | --- |
+| `Client()`, `New(Options)` | `client()`, `Client::new(Options)` |
+| `Options{Dial, Headers, Idle, GiveUp, FirstPause, MaxPause, Log, NoRetry}` | the same fields in snake case; `log` is `Option<Arc<dyn Fn(&str)>>` |
+| `CheckRedirect = noRedirect` | `Options { redirects: Redirects::Never, .. }` |
+| `Idempotent(req)`, `NoReplay(req)` | `Request::idempotent()`, `Request::no_replay()` |
+| `*url.Error`, `netDetail(err)`, `Timeout()` | `Error` (same text), `Error::detail()`, `Error::is_timeout()` |
+| `*StallError`, `*GaveUpError` | `StallError`, `GaveUpError` (`Error::gave_up()`, `body_fault(&io_err)`) |
+| `Backoff{...}.Next()`, `Progress()` | `Backoff { .. }.next_pause()`, `progress()` |
+| `RetryLine` | `retry_line` |
+
+Calls block the calling thread; the network work runs on the crate's own two threads, so a
+call is safe from inside an async runtime. Like Go's `http.Client`, it follows up to 10
+redirects (dropping a credential on a move to another domain and the body's headers when a
+POST turns into a GET), asks for gzip and unpacks it, keeps connections open between calls
+to a host, races IPv6 against IPv4 as Go's dialer does, and fails a refused loopback
+connection at once on Windows as Go does. It verifies certificates with what Windows trusts,
+as Go's verifier did there. It speaks HTTP/1.1 only, and reads no proxy from the environment.
+
+Measured against the Go on 64 scripted exchanges (stalls, resets, truncations, Range
+resumes, slow headers, gateway errors, redirects, gzip, refused and unresolvable hosts): the
+101 requests the server received are identical, and the answers, errors and retry lines
+differ only in two error texts for a malformed answer (a bad status line, a bad `Location`).
+Over real HTTPS (Forgejo, OpenBao, OpenProject, badssl.com) the answers match; a certificate
+for another host reads `certificate is not valid for <host>`, where Go names the hosts the
+certificate is for.
+
 ## Testing
 
-`go test ./...`. The tests run against `httptest` servers and a fake clock, so they need no
-network.
+`go test ./...` and `cargo test`. The tests run against local test servers and a fake clock,
+so they need no network.
 
 ## Shipping
 
