@@ -220,6 +220,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "gostrings"
+version = "0.1.0"
+source = "git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.2#70457d018fb37bd80b4824fad020b5eeaea68c83"
+
+[[package]]
 name = "http"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -503,6 +508,7 @@ dependencies = [
  "fastrand",
  "flate2",
  "futures",
+ "gostrings",
  "http",
  "http-body-util",
  "hyper",

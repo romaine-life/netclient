@@ -252,22 +252,5 @@ pub(crate) fn io_timeout(err: &std::io::Error) -> bool {
     )
 }
 
-/// Go's `strconv.Quote` for a URL: printable ASCII as it is with `"` and `\` escaped.
-pub(crate) fn quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c == '\u{7f}' => {
-                out.push_str(&format!("\\x{:02x}", c as u32))
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
+/// Go's `strconv.Quote`, as Go's `%q` prints a URL, a scheme or a header name.
+pub(crate) use gostrings::strconv::quote;
