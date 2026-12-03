@@ -2,6 +2,7 @@
 //! it is a network failure that may pass.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::Ended;
@@ -29,16 +30,56 @@ impl fmt::Display for StallError {
 
 impl std::error::Error for StallError {}
 
-/// A request that kept failing until the give-up budget passed without progress.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A request that kept failing until the give-up budget passed without progress. A
+/// caller with a retry loop of its own over netclient's `Backoff` (netfs's reads) makes one
+/// with [`GaveUpError::new`], keeping its last failure as the source, as Go's `Err` is.
+#[derive(Clone, Debug)]
 pub struct GaveUpError {
     pub host: String,
     /// How long it was retried.
     pub tried: Duration,
     /// The last failure, in Go's words.
     pub last: String,
-    pub(crate) last_fault: Box<Fault>,
+    // The last failure's kind, and the caller's own error when it made the give-up; boxed
+    // so a give-up keeps a Result small.
+    pub(crate) last_fault: Box<(Fault, Option<Arc<dyn std::error::Error + Send + Sync>>)>,
 }
+
+impl GaveUpError {
+    /// A give-up on `host` after `tried`, whose last failure reads `last`. Its source is
+    /// none until [`with_source`](GaveUpError::with_source) gives it one.
+    pub fn new(host: impl Into<String>, tried: Duration, last: impl Into<String>) -> GaveUpError {
+        let last = last.into();
+        GaveUpError {
+            host: host.into(),
+            tried,
+            last_fault: Box::new((Fault::Other(last.clone()), None)),
+            last,
+        }
+    }
+
+    /// The same give-up, holding `err`, its last failure, as the source a caller looks
+    /// through (Go's `errors.As` through `Unwrap`).
+    pub fn with_source(
+        mut self,
+        err: impl std::error::Error + Send + Sync + 'static,
+    ) -> GaveUpError {
+        self.last_fault.1 = Some(Arc::new(err));
+        self
+    }
+}
+
+/// Two give-ups are equal by what they say; the source isn't compared.
+impl PartialEq for GaveUpError {
+    fn eq(&self, other: &GaveUpError) -> bool {
+        self.host == other.host
+            && self.tried == other.tried
+            && self.last == other.last
+            && self.last_fault.0 == other.last_fault.0
+    }
+}
+
+impl Eq for GaveUpError {}
 
 impl fmt::Display for GaveUpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -52,7 +93,14 @@ impl fmt::Display for GaveUpError {
     }
 }
 
-impl std::error::Error for GaveUpError {}
+impl std::error::Error for GaveUpError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.last_fault
+            .1
+            .as_deref()
+            .map(|e| e as &(dyn std::error::Error + 'static))
+    }
+}
 
 /// One attempt's failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +175,7 @@ impl Fault {
             ]
             .iter()
             .any(|s| text.contains(s)),
-            Fault::GaveUp(gave_up) => gave_up.last_fault.transient(),
+            Fault::GaveUp(gave_up) => gave_up.last_fault.0.transient(),
             _ => true,
         }
     }

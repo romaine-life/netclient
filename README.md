@@ -62,7 +62,7 @@ let resp = c.send(netclient::Request::post(url, "application/json", body).idempo
 | `context.WithCancel`, `WithTimeout` (of a parent), `cancel()`, `ctx.Err()` | `Cancel::new()`, `Cancel::with_timeout(d)` (`parent.child_with_timeout(d)`, `parent.child()`), `cancel()`, `ended()` (`Ended::Canceled`, `Ended::DeadlineExceeded`); `sleep(d)` is a select on `ctx.Done()` and `time.After(d)` |
 | a client of its own for one stream's `Idle` | `Request::idle(d)`: that request's body idle limit |
 | `*url.Error`, `netDetail(err)`, `Timeout()` | `Error` (same text), `Error::detail()`, `Error::is_timeout()` |
-| `*StallError`, `*GaveUpError` | `StallError`, `GaveUpError` (`Error::gave_up()`, `body_fault(&io_err)`) |
+| `*StallError`, `*GaveUpError` | `StallError`, `GaveUpError` (`Error::gave_up()`, `body_fault(&io_err)`); a retry loop of its own over `Backoff` makes one with `GaveUpError::new(host, tried, last).with_source(err)`, as Go code builds `&GaveUpError{Host, Tried, Err}` |
 | `Backoff{...}.Next()`, `Progress()` | `Backoff { .. }.next_pause()`, `progress()` |
 | `RetryLine` | `retry_line` |
 

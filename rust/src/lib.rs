@@ -535,12 +535,7 @@ impl Call {
     pub(crate) fn next(&self) -> Result<Duration, GaveUpError> {
         let next = self.backoff.lock().unwrap().next_pause();
         if !next.ok {
-            return Err(GaveUpError {
-                host: self.host.clone(),
-                tried: next.tried,
-                last: String::new(),
-                last_fault: Box::new(Fault::Other(String::new())),
-            });
+            return Err(GaveUpError::new(self.host.clone(), next.tried, ""));
         }
         Ok(next.pause)
     }
@@ -596,7 +591,7 @@ impl Call {
 impl GaveUpError {
     pub(crate) fn with_last(mut self, fault: Fault) -> GaveUpError {
         self.last = fault.to_string();
-        self.last_fault = Box::new(fault);
+        self.last_fault.0 = fault;
         self
     }
 }

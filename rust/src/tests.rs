@@ -775,3 +775,22 @@ fn a_requests_idle_limit_replaces_the_clients() {
     );
     drop(release);
 }
+
+#[test]
+fn a_give_up_made_outside_reads_as_netclients_and_keeps_its_source() {
+    use std::error::Error as _;
+    let last = std::io::Error::other("the network name is no longer available");
+    let g = GaveUpError::new(
+        "NelsonNAS",
+        Duration::from_millis(601_400),
+        last.to_string(),
+    )
+    .with_source(last);
+    assert_eq!(
+        g.to_string(),
+        "gave up on NelsonNAS after 10m1s of retrying a slow or failing link: the network name is no longer available"
+    );
+    let source = g.source().and_then(|e| e.downcast_ref::<std::io::Error>());
+    assert_eq!(source.map(|e| e.kind()), Some(std::io::ErrorKind::Other));
+    assert_eq!(g.clone(), g, "a clone is equal, source and all");
+}
