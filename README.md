@@ -58,6 +58,9 @@ let resp = c.send(netclient::Request::post(url, "application/json", body).idempo
 | `Options{Dial, Headers, Idle, GiveUp, FirstPause, MaxPause, Log, NoRetry}` | the same fields in snake case; `log` is `Option<Arc<dyn Fn(&str)>>` |
 | `CheckRedirect = noRedirect` | `Options { redirects: Redirects::Never, .. }` |
 | `Idempotent(req)`, `NoReplay(req)` | `Request::idempotent()`, `Request::no_replay()` |
+| `http.NewRequestWithContext(ctx, ...)` | `Request::cancel_on(&cancel)` |
+| `context.WithCancel`, `WithTimeout` (of a parent), `cancel()`, `ctx.Err()` | `Cancel::new()`, `Cancel::with_timeout(d)` (`parent.child_with_timeout(d)`, `parent.child()`), `cancel()`, `ended()` (`Ended::Canceled`, `Ended::DeadlineExceeded`); `sleep(d)` is a select on `ctx.Done()` and `time.After(d)` |
+| a client of its own for one stream's `Idle` | `Request::idle(d)`: that request's body idle limit |
 | `*url.Error`, `netDetail(err)`, `Timeout()` | `Error` (same text), `Error::detail()`, `Error::is_timeout()` |
 | `*StallError`, `*GaveUpError` | `StallError`, `GaveUpError` (`Error::gave_up()`, `body_fault(&io_err)`) |
 | `Backoff{...}.Next()`, `Progress()` | `Backoff { .. }.next_pause()`, `progress()` |
@@ -71,6 +74,15 @@ to a host, races IPv6 against IPv4 as Go's dialer does, and fails a refused loop
 connection at once on Windows as Go does. It verifies certificates with what Windows trusts,
 as Go's verifier did there. It speaks HTTP/1.1 only, and reads no proxy from the environment.
 
+A request given a `Cancel` ends where it is once that ends, from any thread, as a Go request
+ends with its context: connecting, waiting for headers, in a retry's or a resume's pause, or
+part-way through its body. The call fails with `Get "<url>": context canceled` (or
+`context deadline exceeded`, which is a timeout), and a body read with the bare words,
+after the bytes already read; nothing ended is retried. A request's own idle limit
+(`Request::idle`) keeps a stream that may be quiet for minutes, such as a watch, from
+failing at the client's 60 seconds; Go set that on a client of its own
+([ATT-106](https://openproject.home.romaine.life/wp/ATT-106)).
+
 Measured against the Go on 64 scripted exchanges (stalls, resets, truncations, Range
 resumes, slow headers, gateway errors, redirects, gzip, refused and unresolvable hosts): the
 101 requests the server received are identical, and the answers, errors and retry lines
@@ -79,10 +91,28 @@ Over real HTTPS (Forgejo, OpenBao, OpenProject, badssl.com) the answers match; a
 for another host reads `certificate is not valid for <host>`, where Go names the hosts the
 certificate is for.
 
+Cancelling and the per-request idle limit were measured against the Go side by side on 84
+scripted exchanges (a cancel, a deadline and a parent's cancel before sending, during a TLS
+handshake never answered, waiting for headers, part-way through a body with a length,
+chunked and gzip, a body still moving, in a retry's pause after a 503 and after a dropped
+connection, in a resume's pause, waiting for a resume's headers, part-way through a resumed
+body; GET and POST; idle limits stalling, resuming, and outlasted by a quiet body): every
+error, timeout flag, status, body, body error, retry line and request the server saw is
+identical, five runs in a row.
+
 ## Testing
 
 `go test ./...` and `cargo test`. The tests run against local test servers and a fake clock,
 so they need no network.
+
+The side-by-side comparison of cancelling is kept in the repository and runs only when
+`CMP_DIR` names an empty folder: the Go writes the exchanges and its answers there, then the
+Rust runs the same exchanges and prints every difference.
+
+```text
+CMP_DIR=<folder> go test -run TestCompareCancel .
+CMP_DIR=<folder> cargo test compare_cancel -- --nocapture
+```
 
 ## Shipping
 

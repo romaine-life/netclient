@@ -2,7 +2,9 @@
 //! no bytes arriving, and resumed with a Range request when it breaks, if the server
 //! answers with ranges.
 
+use std::future::Future;
 use std::io::{self, Read};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -12,7 +14,7 @@ use http_body_util::BodyExt;
 
 use crate::conn::{Addrs, Answer, Lease, hyper_fault};
 use crate::fault::{Fault, StallError};
-use crate::{Call, godur, runtime};
+use crate::{Call, Ended, godur, runtime};
 
 /// A fault carried through `io::Read`, so the layer above can tell what it was.
 #[derive(Debug)]
@@ -113,12 +115,18 @@ impl Raw {
         self.lease.release();
     }
 
+    /// The caller's Cancel ended the read: the connection goes, as Go's does.
+    fn end(&mut self, why: Ended) -> io::Error {
+        self.incoming = None;
+        carried(Fault::Ended(why))
+    }
+
     fn stall(&mut self) -> io::Error {
         // The connection goes with the answer it couldn't finish.
         self.incoming = None;
         carried(Fault::Stall(StallError {
             host: self.call.host.clone(),
-            idle: self.call.client.idle,
+            idle: self.call.idle,
         }))
     }
 }
@@ -143,7 +151,14 @@ impl Read for Raw {
             let Some(incoming) = self.incoming.as_mut() else {
                 return Ok(0);
             };
+            if let Some(why) = self.call.ended() {
+                return Err(self.end(why));
+            }
             let _entered = runtime().enter();
+            let ended: Pin<Box<dyn Future<Output = Ended> + Send>> = match &self.call.cancel {
+                Some(cancel) => Box::pin(cancel.done()),
+                None => Box::pin(futures::future::pending()),
+            };
             let frame = futures::executor::block_on(async {
                 let frame = incoming.frame().fuse();
                 let stall = match deadline {
@@ -151,12 +166,18 @@ impl Read for Raw {
                     None => Box::pin(futures::future::pending()),
                 }
                 .fuse();
-                futures::pin_mut!(frame, stall);
+                let ended = ended.fuse();
+                futures::pin_mut!(frame, stall, ended);
                 futures::select_biased! {
-                    _ = stall => None,
-                    frame = frame => Some(frame),
+                    why = ended => Err(why),
+                    _ = stall => Ok(None),
+                    frame = frame => Ok(Some(frame)),
                 }
             });
+            let frame = match frame {
+                Err(why) => return Err(self.end(why)),
+                Ok(frame) => frame,
+            };
             match frame {
                 None => return Err(self.stall()),
                 Some(None) => {
@@ -230,7 +251,7 @@ impl Body {
     /// The body of an answer, its idle timer started.
     pub(crate) fn watch(answer: Answer, call: Arc<Call>, resume: Resumable) -> Body {
         let watch = Watch::new();
-        watch.reset(call.client.clock.now() + call.client.idle);
+        watch.reset(call.client.clock.now() + call.idle);
         let gzip = answer.gzip;
         let raw = Raw::new(
             answer.body,
@@ -269,7 +290,7 @@ impl Body {
             return false;
         };
         let client = &call.client;
-        if !self.resumable || client.no_retry || !err.transient() {
+        if !self.resumable || client.no_retry || call.ended().is_some() || !err.transient() {
             return false;
         }
         loop {
@@ -288,7 +309,9 @@ impl Body {
                 call.attempt(),
                 godur::string(godur::round(pause))
             ));
-            client.clock.sleep(pause);
+            if client.clock.sleep(pause, call.cancel.as_ref()).is_err() {
+                return false;
+            }
             let mut r = call.req.clone();
             r.headers.retain(|(k, _)| {
                 !k.eq_ignore_ascii_case("Range") && !k.eq_ignore_ascii_case("If-Range")
@@ -301,7 +324,7 @@ impl Body {
             }
             let answer = match call.once(&r).0 {
                 Err(rerr) => {
-                    if !rerr.transient() {
+                    if call.ended().is_some() || !rerr.transient() {
                         return false;
                     }
                     err = rerr;
@@ -322,7 +345,7 @@ impl Body {
             let content_range = header("Content-Range");
             let etag = header("ETag");
             let status_line = crate::status_line(&answer.head);
-            self.watch.reset(client.clock.now() + client.idle);
+            self.watch.reset(client.clock.now() + call.idle);
             let mut next = Raw::new(
                 answer.body,
                 answer.lease,
@@ -346,7 +369,7 @@ impl Body {
             }
             // Carry on from the new answer's stream, under this body's timer.
             self.inner = Box::new(next);
-            self.watch.reset(client.clock.now() + client.idle);
+            self.watch.reset(client.clock.now() + call.idle);
             return true;
         }
     }
@@ -357,7 +380,7 @@ impl Body {
 /// all of it.
 pub(crate) fn drain_raw(answer: Answer, call: Arc<Call>, limit: u64) {
     let watch = Watch::new();
-    watch.reset(call.client.clock.now() + call.client.idle);
+    watch.reset(call.client.clock.now() + call.idle);
     let mut raw = Raw::new(answer.body, answer.lease, answer.addrs, watch, call);
     let _ = io::copy(&mut (&mut raw).take(limit), &mut io::sink());
 }
@@ -407,7 +430,7 @@ impl Read for Body {
                 Ok(n) => {
                     if n > 0 {
                         if let Some(call) = &self.call {
-                            self.watch.reset(call.client.clock.now() + call.client.idle);
+                            self.watch.reset(call.client.clock.now() + call.idle);
                             call.progress();
                         }
                         self.n += n as u64;

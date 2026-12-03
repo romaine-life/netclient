@@ -19,6 +19,9 @@
 //! - Each retry writes one line, to stderr or the `log` a background tool gives it:
 //!   "slow link to <host>: <error>, retrying (n) in <pause>", so a reader sees slow, not
 //!   down.
+//! - A request given a [`Cancel`] ([`Request::cancel_on`]) ends where it is once that ends,
+//!   from any thread, as a Go request ends with its context; [`Request::idle`] sets one
+//!   request's body idle limit in place of the client's, for a stream that may be quiet.
 //!
 //! As Go's `http.Client` does, it follows up to 10 redirects (or none, with
 //! [`Redirects::Never`]), asks for gzip and unpacks it, and keeps connections open
@@ -53,6 +56,9 @@ use bytes::Bytes;
 use url::Url;
 
 mod body;
+mod cancel;
+#[cfg(test)]
+mod compare;
 mod conn;
 mod fault;
 mod godur;
@@ -60,6 +66,7 @@ mod godur;
 mod tests;
 
 pub use body::Body;
+pub use cancel::{Cancel, Ended};
 pub use fault::{GaveUpError, StallError};
 
 use conn::{Answer, Pool, Prepared, Transport};
@@ -134,7 +141,8 @@ fn or(d: Duration, otherwise: Duration) -> Duration {
 /// Time, which tests replace: sleeps, and the waits a body's idle limit makes.
 pub(crate) trait Clock: Send + Sync {
     fn now(&self) -> Instant;
-    fn sleep(&self, d: Duration);
+    /// Waits `d`, or less once `cancel` ends, saying why it did.
+    fn sleep(&self, d: Duration, cancel: Option<&Cancel>) -> Result<(), Ended>;
     fn wait_until(&self, at: Instant) -> Pin<Box<dyn Future<Output = ()> + Send>>;
 }
 
@@ -144,8 +152,14 @@ impl Clock for RealClock {
     fn now(&self) -> Instant {
         Instant::now()
     }
-    fn sleep(&self, d: Duration) {
-        std::thread::sleep(d);
+    fn sleep(&self, d: Duration, cancel: Option<&Cancel>) -> Result<(), Ended> {
+        match cancel {
+            Some(cancel) => cancel.sleep(d),
+            None => {
+                std::thread::sleep(d);
+                Ok(())
+            }
+        }
     }
     fn wait_until(&self, at: Instant) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(tokio::time::sleep_until(at.into()))
@@ -235,6 +249,10 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
     pub replay: Replay,
+    /// Ends it where it is once this ends: Go's request context.
+    pub cancel: Option<Cancel>,
+    /// Its body's idle limit, or zero for the client's.
+    pub idle: Duration,
 }
 
 impl Request {
@@ -245,6 +263,8 @@ impl Request {
             headers: Vec::new(),
             body: None,
             replay: Replay::ByMethod,
+            cancel: None,
+            idle: Duration::ZERO,
         }
     }
     pub fn get(url: &str) -> Request {
@@ -273,6 +293,19 @@ impl Request {
     /// Marks it unsafe to send twice although its method says otherwise (Go's `NoReplay`).
     pub fn no_replay(mut self) -> Request {
         self.replay = Replay::NoReplay;
+        self
+    }
+    /// Ends it once `cancel` ends, from whatever thread ends it, as a Go request's context
+    /// does: connecting, waiting for headers, in a retry's pause, or part-way through its
+    /// body, which then fails with "context canceled" or "context deadline exceeded".
+    pub fn cancel_on(mut self, cancel: &Cancel) -> Request {
+        self.cancel = Some(cancel.clone());
+        self
+    }
+    /// Sets this request's body idle limit in place of the client's: a stream that may be
+    /// quiet longer than the client allows, such as a watch.
+    pub fn idle(mut self, idle: Duration) -> Request {
+        self.idle = idle;
         self
     }
 }
@@ -493,6 +526,9 @@ pub(crate) struct Call {
     pub host: String,
     replay: Replay,
     backoff: Mutex<Backoff>,
+    /// The body's idle limit: the request's, or the client's.
+    pub idle: Duration,
+    pub cancel: Option<Cancel>,
 }
 
 impl Call {
@@ -514,10 +550,27 @@ impl Call {
     pub(crate) fn progress(&self) {
         self.backoff.lock().unwrap().progress();
     }
+    /// Why the caller's Cancel ended, once it has.
+    pub(crate) fn ended(&self) -> Option<Ended> {
+        self.cancel.as_ref().and_then(Cancel::ended)
+    }
     pub(crate) fn once(&self, req: &Prepared) -> (Result<Answer, Fault>, bool) {
         let transport = self.client.transport.clone();
         let req = req.clone();
-        block(async move { transport.round_trip(&req).await })
+        let Some(cancel) = &self.cancel else {
+            return block(async move { transport.round_trip(&req).await });
+        };
+        if let Some(why) = cancel.ended() {
+            return (Err(Fault::Ended(why)), false);
+        }
+        let done = cancel.done();
+        block(async move {
+            tokio::select! {
+                biased;
+                why = done => (Err(Fault::Ended(why)), true),
+                answer = transport.round_trip(&req) => answer,
+            }
+        })
     }
 
     fn replayable(&self) -> bool {
@@ -642,7 +695,7 @@ impl Client {
                 body: body.clone(),
             };
             let response = self
-                .round_trip(prepared, req.replay)
+                .round_trip(prepared, &req)
                 .map_err(|f| fail(&shown, f))?;
             via.push(url.clone());
             let (redirect_method, include_body) = match response.status {
@@ -714,7 +767,7 @@ impl Client {
     }
 
     /// One hop: Go's transport `RoundTrip`, retrying what is safe to retry.
-    fn round_trip(&self, req: Prepared, replay: Replay) -> Result<Response, Fault> {
+    fn round_trip(&self, req: Prepared, asked: &Request) -> Result<Response, Fault> {
         let host = match (req.url.host_str(), req.url.port()) {
             (Some(host), Some(port)) => format!("{host}:{port}"),
             (Some(host), None) => host.to_string(),
@@ -726,7 +779,9 @@ impl Client {
             client: inner.clone(),
             req,
             host,
-            replay,
+            replay: asked.replay,
+            idle: or(asked.idle, inner.idle),
+            cancel: asked.cancel.clone(),
             backoff: Mutex::new(Backoff {
                 give_up: inner.give_up,
                 first_pause: inner.first_pause,
@@ -746,7 +801,7 @@ impl Client {
                 Ok(answer) => (Some(answer), None),
                 Err(fault) => (None, Some(fault)),
             };
-            if inner.no_retry || !call.allowed(sent, fault.as_ref()) {
+            if inner.no_retry || call.ended().is_some() || !call.allowed(sent, fault.as_ref()) {
                 return match (answer, fault) {
                     (Some(answer), _) => Ok(self.respond(answer, &call)),
                     (None, Some(fault)) => Err(fault),
@@ -781,7 +836,9 @@ impl Client {
                 body::drain_raw(answer, call.clone(), 64 << 10);
             }
             inner.log(&retry_line(&call.host, &why, call.attempt(), pause));
-            inner.clock.sleep(pause);
+            if let Err(why) = inner.clock.sleep(pause, call.cancel.as_ref()) {
+                return Err(Fault::Ended(why));
+            }
         }
     }
 

@@ -4,6 +4,7 @@
 use std::fmt;
 use std::time::Duration;
 
+use crate::Ended;
 use crate::godur;
 
 /// A body that received nothing for the client's idle limit.
@@ -84,6 +85,8 @@ pub(crate) enum Fault {
     },
     Stall(StallError),
     GaveUp(GaveUpError),
+    /// The caller's Cancel ended it: Go's context error, as it stands.
+    Ended(Ended),
     /// Anything else: a malformed answer, a bad URL, a redirect refused.
     Other(String),
 }
@@ -101,6 +104,7 @@ impl fmt::Display for Fault {
             Fault::Eof => f.write_str("EOF"),
             Fault::UnexpectedEof => f.write_str("unexpected EOF"),
             Fault::Stall(stall) => stall.fmt(f),
+            Fault::Ended(why) => why.fmt(f),
             Fault::GaveUp(gave_up) => gave_up.fmt(f),
         }
     }
@@ -111,7 +115,8 @@ impl Fault {
     /// malformed answer won't.
     pub(crate) fn transient(&self) -> bool {
         match self {
-            Fault::Tls { .. } => false,
+            // Go checks the caller's context before it asks; nothing retries past it.
+            Fault::Tls { .. } | Fault::Ended(_) => false,
             Fault::Other(text) => [
                 "connection reset",
                 "forcibly closed",
@@ -132,6 +137,7 @@ impl Fault {
         match self {
             Fault::Dial { timeout, .. } | Fault::Io { timeout, .. } => *timeout,
             Fault::TlsTimeout | Fault::HeaderTimeout => true,
+            Fault::Ended(why) => why.is_timeout(),
             _ => false,
         }
     }

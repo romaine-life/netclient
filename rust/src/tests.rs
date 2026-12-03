@@ -48,9 +48,11 @@ impl Clock for FakeClock {
     fn now(&self) -> Instant {
         base() + self.state.lock().unwrap().offset
     }
-    fn sleep(&self, d: Duration) {
+    fn sleep(&self, d: Duration, cancel: Option<&crate::Cancel>) -> Result<(), crate::Ended> {
         self.state.lock().unwrap().slept.push(d);
         self.advance(d);
+        // As Go's fake clock: time moves on, and the caller's end is said after.
+        cancel.and_then(crate::Cancel::ended).map_or(Ok(()), Err)
     }
     fn wait_until(&self, at: Instant) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         let me = self as *const FakeClock as usize;
@@ -630,4 +632,146 @@ fn retry_line_is_gos() {
         retry_line("h:1", "EOF", 3, Duration::from_millis(1_549)),
         "slow link to h:1: EOF, retrying (3) in 1.5s"
     );
+}
+
+// A cancel from another thread ends a call waiting for its headers, in Go's words.
+#[test]
+fn cancel_ends_a_wait_for_headers() {
+    let (release, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let srv = Server::start(move |_, _, _| {
+        let _ = wait.lock().unwrap().recv();
+    });
+    let cancel = Cancel::new();
+    let c = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        c.cancel();
+    });
+    let client = Client::new(Options::default());
+    let err = client
+        .send(Request::get(&srv.url()).cancel_on(&cancel))
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("Get \"{}\": context canceled", srv.url())
+    );
+    assert!(!err.is_timeout());
+    drop(release);
+}
+
+// A request whose Cancel has already ended sends nothing.
+#[test]
+fn cancelled_before_sending_sends_nothing() {
+    let srv = Server::start(|_, _, s| answer(s, "200 OK", &[], b"ok"));
+    let cancel = Cancel::new();
+    cancel.cancel();
+    let req = Request::post(&srv.url(), "text/plain", "x").cancel_on(&cancel);
+    let err = Client::new(Options::default()).send(req).unwrap_err();
+    assert_eq!(err.detail(), "context canceled");
+    assert_eq!(srv.hits(), 0);
+}
+
+// A deadline ends a call as a timeout.
+#[test]
+fn a_deadline_is_a_timeout() {
+    let (release, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let srv = Server::start(move |_, _, _| {
+        let _ = wait.lock().unwrap().recv();
+    });
+    let req = Request::get(&srv.url()).cancel_on(&Cancel::with_timeout(Duration::from_millis(50)));
+    let err = Client::new(Options::default()).send(req).unwrap_err();
+    assert_eq!(err.detail(), "context deadline exceeded");
+    assert!(err.is_timeout());
+    drop(release);
+}
+
+// A cancel ends a body part-way, after the bytes already read, and ends a read in progress.
+#[test]
+fn cancel_ends_a_body_read() {
+    let (release, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let srv = Server::start(move |_, _, s| {
+        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n0123456789")
+            .unwrap();
+        let _ = wait.lock().unwrap().recv();
+    });
+    let cancel = Cancel::new();
+    let mut resp = Client::new(Options::default())
+        .send(Request::get(&srv.url()).cancel_on(&cancel))
+        .unwrap();
+    let mut first = [0; 10];
+    resp.body().read_exact(&mut first).unwrap();
+    let c = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        c.cancel();
+    });
+    let err = resp.body().read(&mut [0; 10]).unwrap_err();
+    assert_eq!(err.to_string(), "context canceled");
+    assert!(body_fault(&err).is_none());
+    drop(release);
+}
+
+// A cancel ends a retry's pause, which Go's context ends at once.
+#[test]
+fn cancel_ends_a_retry_pause() {
+    let srv = Server::start(|_, _, s| answer(s, "503 Service Unavailable", &[], b"busy"));
+    let log = Logged::default();
+    let client = Client::with_time(
+        Options {
+            first_pause: Duration::from_secs(60),
+            log: Some(log.log()),
+            ..Options::default()
+        },
+        None,
+        Some(Arc::new(|d| d)),
+    );
+    let cancel = Cancel::new();
+    let c = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        c.cancel();
+    });
+    let err = client
+        .send(Request::get(&srv.url()).cancel_on(&cancel))
+        .unwrap_err();
+    assert_eq!(err.detail(), "context canceled");
+    assert_eq!(
+        log.all(),
+        format!(
+            "slow link to {}: 503 Service Unavailable, retrying (1) in 1m0s",
+            srv.addr
+        )
+    );
+    assert_eq!(srv.hits(), 1);
+}
+
+// A request's idle limit takes the client's place, for its body alone.
+#[test]
+fn a_requests_idle_limit_replaces_the_clients() {
+    let (release, wait) = mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let srv = Server::start(move |_, _, s| {
+        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n0123456789")
+            .unwrap();
+        let _ = wait.lock().unwrap().recv();
+    });
+    let (clock, log) = (Arc::new(FakeClock::default()), Logged::default());
+    let client = test_client(&clock, &log);
+    let mut resp = client
+        .send(Request::get(&srv.url()).idle(Duration::from_secs(300)))
+        .unwrap();
+    let mut first = [0; 10];
+    resp.body().read_exact(&mut first).unwrap();
+    // Past the client's 60 s, still within the request's 5 minutes.
+    clock.advance(IDLE + Duration::from_secs(1));
+    clock.advance(Duration::from_secs(300) - IDLE);
+    let err = resp.body().read(&mut [0; 10]).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("no data from {} for 5m0s", srv.addr)
+    );
+    drop(release);
 }
