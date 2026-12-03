@@ -370,7 +370,12 @@ fn build(req: &Prepared) -> Result<(http::Request<Full<Bytes>>, bool), Fault> {
         if name.eq_ignore_ascii_case("Host") || name.eq_ignore_ascii_case("Content-Length") {
             continue;
         }
-        builder = builder.header(name.as_str(), value.as_str());
+        // As Go writes it: spaces and tabs at either end trimmed (textproto.TrimString), and
+        // any byte outside ASCII sent as it is (send has refused control characters).
+        let value = value.trim_matches([' ', '\t', '\r', '\n']);
+        let value = http::HeaderValue::from_bytes(value.as_bytes())
+            .map_err(|e| Fault::Other(format!("net/http: invalid request: {e}")))?;
+        builder = builder.header(name.as_str(), value);
     }
     let body = req.body.clone().unwrap_or_default();
     if req.body.is_some() || matches!(req.method.as_str(), "POST" | "PUT" | "PATCH") {

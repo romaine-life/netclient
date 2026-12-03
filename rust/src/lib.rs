@@ -59,6 +59,8 @@ mod body;
 mod cancel;
 #[cfg(test)]
 mod compare;
+#[cfg(test)]
+mod compare_headers;
 mod conn;
 mod fault;
 mod godur;
@@ -668,6 +670,10 @@ impl Client {
                 Fault::Other("http: no Host in request URL".to_string()),
             ));
         }
+        // Go's transport refuses a header it can't send before it connects.
+        if let Some(why) = invalid_header(&req.headers) {
+            return Err(fail(&req.url, Fault::Other(why)));
+        }
         let mut url = match Url::parse(&req.url) {
             Ok(url) => url,
             Err(e) => {
@@ -682,6 +688,8 @@ impl Client {
         let mut headers = req.headers.clone();
         let mut via: Vec<Url> = Vec::new();
         let mut strip_sensitive = false;
+        // Once a hop drops the body, Go never sends it, or the headers about it, again.
+        let mut keep_body = true;
         loop {
             let prepared = Prepared {
                 method: method.clone(),
@@ -705,6 +713,7 @@ impl Client {
                 307 | 308 => (method.clone(), true),
                 _ => return Ok(response),
             };
+            keep_body &= include_body;
             let Some(location) = response.header("Location").map(str::to_string) else {
                 return Ok(response);
             };
@@ -740,7 +749,7 @@ impl Client {
                 .headers
                 .iter()
                 .filter(|(k, _)| {
-                    !(strip_sensitive && sensitive(k)) && (include_body || !body_header(k))
+                    !(strip_sensitive && sensitive(k)) && (keep_body || !body_header(k))
                 })
                 .cloned()
                 .collect();
@@ -751,7 +760,7 @@ impl Client {
             {
                 headers.push(("Referer".to_string(), referer));
             }
-            if !include_body {
+            if !keep_body {
                 body = None;
             }
             drain(response);
@@ -998,4 +1007,50 @@ fn referer(last: &Url, next: &Url) -> Option<String> {
     let _ = r.set_password(None);
     r.set_fragment(None);
     Some(r.to_string())
+}
+
+/// A header name's byte as Go's `httpguts` allows it: a token character.
+fn token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+}
+
+/// Go's `textproto.CanonicalMIMEHeaderKey`: each word's first letter upper case and the
+/// rest lower, or the name as it is when it holds a byte no header name may.
+pub(crate) fn canonical_key(name: &str) -> String {
+    if !name.bytes().all(token_byte) {
+        return name.to_string();
+    }
+    let mut upper = true;
+    name.bytes()
+        .map(|b| {
+            let c = if upper {
+                b.to_ascii_uppercase()
+            } else {
+                b.to_ascii_lowercase()
+            };
+            upper = b == b'-';
+            c as char
+        })
+        .collect()
+}
+
+/// Go's `validateHeaders`: why the transport refuses these headers, in its words, if it
+/// does. A value may hold any byte but a control character other than a tab.
+fn invalid_header(headers: &[(String, String)]) -> Option<String> {
+    for (name, value) in headers {
+        let key = canonical_key(name);
+        if name.is_empty() || !name.bytes().all(token_byte) {
+            return Some(format!(
+                "net/http: invalid header field name {}",
+                fault::quote(&key)
+            ));
+        }
+        if value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
+            return Some(format!(
+                "net/http: invalid header field value for {}",
+                fault::quote(&key)
+            ));
+        }
+    }
+    None
 }

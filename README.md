@@ -114,6 +114,26 @@ CMP_DIR=<folder> go test -run TestCompareCancel .
 CMP_DIR=<folder> cargo test compare_cancel -- --nocapture
 ```
 
+The headers a request sends and how they carry through redirects are compared the same way,
+against a raw scripted server that keeps each request's whole head:
+
+```text
+CMP_DIR=<folder> go test -run TestCompareHeaders .
+CMP_DIR=<folder> cargo test compare_headers -- --nocapture
+```
+
+On 2026-12-03 (Go 1.26.4): 50 cases, every request and answer Go's. They cover header values
+holding bytes outside ASCII, which go as they are; control characters, refused before
+connecting with Go's `net/http: invalid header field value for "<Name>"`; spaces and tabs at
+a value's ends, trimmed as Go trims them; and POST, PUT and GET through chains of 301, 302,
+303, 307 and 308, where once a hop drops the body its Content-Type and Content-Language never
+come back.
+
+Known differences, wording only, left as they are (hub decision, ATT-52): after a 1xx answer
+the connection closes and Go says `net/http: HTTP/1.x transport connection broken:
+unexpected EOF` where the crate says `EOF`; a malformed status line and a malformed chunk are
+worded as hyper words them, and a URL with no scheme as the url crate does.
+
 ## Shipping
 
 A library: the `release-module` topic in
