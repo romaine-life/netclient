@@ -222,7 +222,7 @@ dependencies = [
 [[package]]
 name = "gostrings"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.2#70457d018fb37bd80b4824fad020b5eeaea68c83"
+source = "git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.4#0cfa9cbfa783b97826a1e70c20c684c9e9447a2b"
 
 [[package]]
 name = "http"
