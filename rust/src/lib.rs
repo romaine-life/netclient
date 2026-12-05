@@ -1,5 +1,5 @@
 //! The HTTP client every home tool uses for calls that leave the machine, as the Go
-//! package `forgejo.romaine.life/romaine-life/netclient` is. It is built for slow, lossy
+//! package `forgejo.romaine.life/ordos/netclient` is. It is built for slow, lossy
 //! links (hotel Wi-Fi: a quarter-second round trip and a third of packets lost, the
 //! tunnel home still working), where a fixed total timeout fails a transfer that was
 //! still moving and an agent reads "the network is down".

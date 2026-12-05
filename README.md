@@ -1,5 +1,9 @@
 # netclient
 
+> A library of [ordos](https://forgejo.romaine.life/ordos/ordos): ordos is its first consumer,
+> and what ordos needs decides a change here. Repositories outside ordos use it too, from
+> `forgejo.romaine.life/ordos/netclient`; what they need comes second.
+
 The HTTP client every home tool uses for calls that leave the machine, built for slow,
 lossy links (hotel Wi-Fi: a quarter-second round trip and a third of packets lost, with
 the tunnel home still working). A fixed total timeout fails a transfer that was still
@@ -27,23 +31,23 @@ It was agent-tools' `netclient` package until shared packages got repositories o
 ## Using it
 
 ```text
-require forgejo.romaine.life/romaine-life/netclient v0.1.1
+require forgejo.romaine.life/ordos/netclient v0.1.1
 ```
 
 ```go
-import "forgejo.romaine.life/romaine-life/netclient"
+import "forgejo.romaine.life/ordos/netclient"
 
 resp, err := netclient.Client().Get(url)            // the shared client, retries to stderr
 c := netclient.New(netclient.Options{Log: logLine}) // a background tool's own log
 ```
 
 **Rust** (`netclient`, by git tag): a Go module and a Rust crate (`rust/`) with the same
-behavior, taken as [logline](https://forgejo.romaine.life/romaine-life/logline) is. The Go
+behavior, taken as [logline](https://forgejo.romaine.life/ordos/logline) is. The Go
 goes when its last Go importer has converted
 ([ATT-52](https://openproject.home.romaine.life/wp/ATT-52)).
 
 ```toml
-netclient = { git = "https://forgejo.romaine.life/romaine-life/netclient", tag = "v0.1.2" }
+netclient = { git = "https://forgejo.romaine.life/ordos/netclient", tag = "v0.1.2" }
 ```
 
 ```rust
