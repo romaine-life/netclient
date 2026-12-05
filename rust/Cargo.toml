@@ -18,7 +18,7 @@ hyper = { version = "1.8", features = ["client", "http1"] }
 hyper-util = { version = "0.1.17", features = ["tokio"] }
 fastrand = "2.3"
 # Go's %q (strconv.Quote), for the URLs and names Go's errors quote (ATT-113).
-gostrings = { git = "https://forgejo.romaine.life/ordos/gostrings", tag = "v0.1.4" }
+gostrings = { git = "https://forgejo.romaine.life/ordos/gostrings", tag = "v0.1.7" }
 # TLS as tuimail has it: rustls on ring, trusting what Windows trusts, as Go's verifier did.
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
