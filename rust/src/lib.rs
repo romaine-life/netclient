@@ -66,6 +66,8 @@ mod fault;
 mod godur;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_h2;
 
 pub use body::Body;
 pub use cancel::{Cancel, Ended};

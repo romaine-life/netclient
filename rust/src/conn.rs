@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::Full;
-use hyper::client::conn::http1::SendRequest;
-use hyper_util::rt::TokioIo;
+use hyper::client::conn::{http1, http2};
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::ClientConfig;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -80,8 +80,38 @@ impl Lease {
 }
 
 struct Sender {
-    send: SendRequest<Full<Bytes>>,
+    send: Send,
     addrs: Addrs,
+}
+
+/// A connection's sending half: HTTP/2 when the server chose it by ALPN, as Go's transport
+/// negotiates it on every TLS connection, HTTP/1.1 otherwise (NETC-1).
+enum Send {
+    H1(http1::SendRequest<Full<Bytes>>),
+    H2(http2::SendRequest<Full<Bytes>>),
+}
+
+impl Send {
+    fn is_ready(&self) -> bool {
+        match self {
+            Send::H1(s) => s.is_ready(),
+            Send::H2(s) => s.is_ready(),
+        }
+    }
+
+    fn is_h2(&self) -> bool {
+        matches!(self, Send::H2(_))
+    }
+
+    async fn send_request(
+        &mut self,
+        req: http::Request<Full<Bytes>>,
+    ) -> Result<http::Response<hyper::body::Incoming>, hyper::Error> {
+        match self {
+            Send::H1(s) => s.send_request(req).await,
+            Send::H2(s) => s.send_request(req).await,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -124,7 +154,15 @@ pub(crate) struct Transport {
     pub dial_faults: Mutex<std::collections::VecDeque<Fault>>,
 }
 
+/// Tests' TLS settings in place of the system's roots (tests_h2.rs), with the same ALPN.
+#[cfg(test)]
+pub(crate) static TEST_TLS: Mutex<Option<Arc<ClientConfig>>> = Mutex::new(None);
+
 fn tls() -> Result<Arc<ClientConfig>, Fault> {
+    #[cfg(test)]
+    if let Some(config) = TEST_TLS.lock().unwrap().clone() {
+        return Ok(config);
+    }
     static CONFIG: OnceLock<Result<Arc<ClientConfig>, String>> = OnceLock::new();
     CONFIG
         .get_or_init(|| {
@@ -137,6 +175,9 @@ fn tls() -> Result<Arc<ClientConfig>, Fault> {
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(verifier))
                 .with_no_client_auth();
+            // Go's transport offers h2 first on every TLS connection.
+            let mut config = config;
+            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
             Ok(Arc::new(config))
         })
         .clone()
@@ -290,13 +331,27 @@ impl Transport {
         } else {
             Stream::Plain(tcp)
         };
-        let (send, conn) = hyper::client::conn::http1::Builder::new()
-            .handshake(TokioIo::new(stream))
-            .await
-            .map_err(|e| Fault::Other(e.to_string()))?;
-        tokio::spawn(async move {
-            let _ = conn.await;
-        });
+        let h2 =
+            matches!(&stream, Stream::Tls(tls) if tls.get_ref().1.alpn_protocol() == Some(b"h2"));
+        let send = if h2 {
+            let (send, conn) = http2::Builder::new(TokioExecutor::new())
+                .handshake(TokioIo::new(stream))
+                .await
+                .map_err(|e| Fault::Other(e.to_string()))?;
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            Send::H2(send)
+        } else {
+            let (send, conn) = http1::Builder::new()
+                .handshake(TokioIo::new(stream))
+                .await
+                .map_err(|e| Fault::Other(e.to_string()))?;
+            tokio::spawn(async move {
+                let _ = conn.await;
+            });
+            Send::H1(send)
+        };
         Ok(Sender { send, addrs })
     }
 
@@ -308,7 +363,7 @@ impl Transport {
         req: &Prepared,
         key: &str,
     ) -> Result<Answer, (Fault, bool)> {
-        let (request, gzip_asked) = build(req).map_err(|f| (f, true))?;
+        let (request, gzip_asked) = build(req, sender.send.is_h2()).map_err(|f| (f, true))?;
         let addrs = sender.addrs;
         let sent = tokio::time::timeout(self.headers, sender.send.send_request(request)).await;
         let response = match sent {
@@ -343,7 +398,10 @@ impl Transport {
 /// The request as Go's transport writes it: its Host, Go's User-Agent unless the caller
 /// set one, a Content-Length for a body (and a zero one for a POST, PUT or PATCH with
 /// none), and gzip asked for unless the caller set an encoding or a range.
-fn build(req: &Prepared) -> Result<(http::Request<Full<Bytes>>, bool), Fault> {
+///
+/// Over HTTP/2 the target is the whole URL, which hyper sends as `:scheme`, `:authority` and
+/// `:path` with no Host header, and the User-Agent is Go's HTTP/2 transport's.
+fn build(req: &Prepared, h2: bool) -> Result<(http::Request<Full<Bytes>>, bool), Fault> {
     let has = |name: &str| {
         req.headers
             .iter()
@@ -354,17 +412,29 @@ fn build(req: &Prepared) -> Result<(http::Request<Full<Bytes>>, bool), Fault> {
         target.push('?');
         target.push_str(query);
     }
-    let mut builder = http::Request::builder()
-        .method(req.method.as_str())
-        .uri(target);
     let host = match (req.url.host_str(), req.url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         (Some(host), None) => host.to_string(),
         _ => String::new(),
     };
-    builder = builder.header(http::header::HOST, host);
+    if h2 {
+        target = format!("{}://{host}{target}", req.url.scheme());
+    }
+    let mut builder = http::Request::builder()
+        .method(req.method.as_str())
+        .uri(target);
+    if h2 {
+        builder = builder.version(http::Version::HTTP_2);
+    } else {
+        builder = builder.header(http::header::HOST, host);
+    }
     if !has("User-Agent") {
-        builder = builder.header(http::header::USER_AGENT, "Go-http-client/1.1");
+        let agent = if h2 {
+            "Go-http-client/2.0"
+        } else {
+            "Go-http-client/1.1"
+        };
+        builder = builder.header(http::header::USER_AGENT, agent);
     }
     for (name, value) in &req.headers {
         if name.eq_ignore_ascii_case("Host") || name.eq_ignore_ascii_case("Content-Length") {

@@ -76,7 +76,10 @@ redirects (dropping a credential on a move to another domain and the body's head
 POST turns into a GET), asks for gzip and unpacks it, keeps connections open between calls
 to a host, races IPv6 against IPv4 as Go's dialer does, and fails a refused loopback
 connection at once on Windows as Go does. It verifies certificates with what Windows trusts,
-as Go's verifier did there. It speaks HTTP/1.1 only, and reads no proxy from the environment.
+as Go's verifier did there. It speaks HTTP/2 where the server picks it by ALPN, as Go's transport negotiates it on every TLS
+connection (with Go's HTTP/2 User-Agent, `Go-http-client/2.0`), and HTTP/1.1 otherwise (NETC-1:
+the gateway before the home OpenBao refuses LIST over HTTP/1.1). `src/tests_h2.rs` checks both
+against a local TLS server. It reads no proxy from the environment.
 
 A request given a `Cancel` ends where it is once that ends, from any thread, as a Go request
 ends with its context: connecting, waiting for headers, in a retry's or a resume's pause, or
