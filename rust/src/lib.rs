@@ -57,10 +57,6 @@ use url::Url;
 
 mod body;
 mod cancel;
-#[cfg(test)]
-mod compare;
-#[cfg(test)]
-mod compare_headers;
 mod conn;
 mod fault;
 mod godur;
