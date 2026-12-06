@@ -112,25 +112,7 @@ identical, five runs in a row.
 `go test ./...` and `cargo test`. The tests run against local test servers and a fake clock,
 so they need no network.
 
-The side-by-side comparison of cancelling is kept in the repository and runs only when
-`CMP_DIR` names an empty folder: the Go writes the exchanges and its answers there, then the
-Rust runs the same exchanges and prints every difference.
-
-```text
-CMP_DIR=<folder> go test -run TestCompareCancel .
-CMP_DIR=<folder> cargo test compare_cancel -- --nocapture
-```
-
-The headers a request sends and how they carry through redirects are compared the same way,
-against a raw scripted server that keeps each request's whole head:
-
-```text
-CMP_DIR=<folder> go test -run TestCompareHeaders .
-CMP_DIR=<folder> cargo test compare_headers -- --nocapture
-```
-
-On 2026-12-03 (Go 1.26.4): 50 cases, every request and answer Go's. They cover header values
-holding bytes outside ASCII, which go as they are; control characters, refused before
+Header values holding bytes outside ASCII go as they are; control characters, refused before
 connecting with Go's `net/http: invalid header field value for "<Name>"`; spaces and tabs at
 a value's ends, trimmed as Go trims them; and POST, PUT and GET through chains of 301, 302,
 303, 307 and 308, where once a hop drops the body its Content-Type and Content-Language never
