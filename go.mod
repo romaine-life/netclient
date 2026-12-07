@@ -1,3 +1,3 @@
-module forgejo.romaine.life/ordos/netclient
+module forgejo.romaine.life/ix/netclient
 
 go 1.26.1

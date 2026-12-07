@@ -246,7 +246,7 @@ dependencies = [
 [[package]]
 name = "gostrings"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/gostrings#324b93a86544bc82c9b32c5fd41f71042534157a"
+source = "git+https://forgejo.romaine.life/ix/gostrings#324b93a86544bc82c9b32c5fd41f71042534157a"
 
 [[package]]
 name = "h2"
