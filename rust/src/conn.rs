@@ -233,8 +233,7 @@ pub(crate) fn endpoint(url: &Url) -> Result<(String, String, u16), Fault> {
     let scheme = url.scheme();
     if scheme != "http" && scheme != "https" {
         return Err(Fault::Other(format!(
-            "unsupported protocol scheme {}",
-            crate::fault::quote(scheme)
+            "unsupported protocol scheme {scheme:?}",
         )));
     }
     let host = match url.host_str() {

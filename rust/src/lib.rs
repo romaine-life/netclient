@@ -374,7 +374,7 @@ pub struct Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}: {}", self.op, fault::quote(&self.url), self.fault)
+        write!(f, "{} {:?}: {}", self.op, self.url, self.fault)
     }
 }
 
@@ -675,7 +675,7 @@ impl Client {
         let mut url = match Url::parse(&req.url) {
             Ok(url) => url,
             Err(e) => {
-                let text = format!("parse {}: {}", fault::quote(&req.url), e);
+                let text = format!("parse {:?}: {}", req.url, e);
                 return Err(fail(&req.url, Fault::Other(text)));
             }
         };
@@ -718,10 +718,7 @@ impl Client {
             let next = match url.join(&location) {
                 Ok(next) => next,
                 Err(e) => {
-                    let text = format!(
-                        "failed to parse Location header {}: {e}",
-                        fault::quote(&location)
-                    );
+                    let text = format!("failed to parse Location header {location:?}: {e}",);
                     return Err(fail(&shown, Fault::Other(text)));
                 }
             };
@@ -1038,16 +1035,10 @@ fn invalid_header(headers: &[(String, String)]) -> Option<String> {
     for (name, value) in headers {
         let key = canonical_key(name);
         if name.is_empty() || !name.bytes().all(token_byte) {
-            return Some(format!(
-                "net/http: invalid header field name {}",
-                fault::quote(&key)
-            ));
+            return Some(format!("net/http: invalid header field name {key:?}",));
         }
         if value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
-            return Some(format!(
-                "net/http: invalid header field value for {}",
-                fault::quote(&key)
-            ));
+            return Some(format!("net/http: invalid header field value for {key:?}",));
         }
     }
     None

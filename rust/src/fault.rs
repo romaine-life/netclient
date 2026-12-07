@@ -251,6 +251,3 @@ pub(crate) fn io_timeout(err: &std::io::Error) -> bool {
         std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
     )
 }
-
-/// Go's `strconv.Quote`, as Go's `%q` prints a URL, a scheme or a header name.
-pub(crate) use gostrings::strconv::quote;
