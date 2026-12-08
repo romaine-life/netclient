@@ -192,7 +192,10 @@ struct netclient_options {
 struct netclient_client;
 
 // A client with o's bounds (o may be nullptr for every default). It has no total timeout: each
-// phase is bounded. Its connections are kept open between calls; any thread may use it.
+// phase is bounded. Its connections are kept open between calls; any thread may use it. Calls on
+// one client from several threads wait for the network at the same time, but take turns at curl's
+// own work on them (a lock around each step, never around a wait: ORD-224), so CPU-heavy work such
+// as many TLS handshakes at once goes faster on a client per thread.
 struct netclient_client *netclient_client_new(const struct netclient_options *o);
 // Closes its connections and frees it; no call may be running on it.
 void netclient_client_free(struct netclient_client *c);

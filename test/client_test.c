@@ -645,6 +645,108 @@ TEST(connections_are_reused) {
     fake_finish(&clock);
 }
 
+// --- One client on many threads at once, its connections passing between them (ORD-224): curl
+// 8.23 counts a pooled connection's peer without a lock, so a transfer's cleanup on one thread and
+// the connection's reuse on another raced (TSan, forgejo-api#20) until the client took them in turn.
+
+struct many_gets {
+    struct netclient_client *c;
+    const char *url;
+    size_t failed;
+};
+
+static void many_gets(void *arg) {
+    struct many_gets *g = arg;
+    for (int i = 0; i < 25; i++) {
+        struct netclient_response *r = nullptr;
+        struct netclient_error err;
+        if (netclient_get(g->c, str_from(g->url), &r, &err) != status_ok) {
+            g->failed++;
+            continue;
+        }
+        struct buf body;
+        buf_init(&body, alloc_heap());
+        if (!str_eq(body_of(r, &body), STR("ok"))) {
+            g->failed++;
+        }
+        buf_drop(&body);
+        netclient_response_free(r);
+    }
+}
+
+TEST(one_client_serves_many_threads) {
+    struct server *srv = server_start(ok, nullptr);
+    struct netclient_client *c = netclient_client_new(&(struct netclient_options){.no_retry = true});
+    enum : size_t { threads = 8 };
+    struct many_gets gets[threads];
+    struct platform_thread *t[threads];
+    for (size_t i = 0; i < threads; i++) {
+        gets[i] = (struct many_gets){.c = c, .url = srv->url};
+        struct error terr;
+        CHECK(platform_thread_start(many_gets, &gets[i], 0, "gets", &t[i], &terr) == status_ok);
+    }
+    for (size_t i = 0; i < threads; i++) {
+        platform_thread_join(t[i]);
+        EXPECT_EQ(gets[i].failed, 0U);
+    }
+    EXPECT_EQ(server_hits(srv), threads * 25);
+    // The connections passed between the threads rather than one each per call.
+    EXPECT(server_conns(srv) < threads * 25);
+    server_stop(srv);
+    netclient_client_free(c);
+}
+
+// The client's lock covers curl's work, not the waits: calls on one client still wait for their
+// answers at the same time, so eight answers each 300 ms away come in well under eight times that.
+
+static void slow_ok(void *ctx, size_t hit, const struct seen *req, struct conn *c) {
+    (void)ctx;
+    (void)hit;
+    (void)req;
+    netclient_pause_ms(300);
+    server_answer(c, "200 OK", nullptr, 0, STR("ok"));
+}
+
+static void one_get(void *arg) {
+    struct many_gets *g = arg;
+    struct netclient_response *r = nullptr;
+    struct netclient_error err;
+    if (netclient_get(g->c, str_from(g->url), &r, &err) != status_ok) {
+        g->failed++;
+        return;
+    }
+    struct buf body;
+    buf_init(&body, alloc_heap());
+    if (!str_eq(body_of(r, &body), STR("ok"))) {
+        g->failed++;
+    }
+    buf_drop(&body);
+    netclient_response_free(r);
+}
+
+TEST(calls_on_one_client_wait_at_the_same_time) {
+    struct server *srv = server_start(slow_ok, nullptr);
+    struct netclient_client *c = netclient_client_new(&(struct netclient_options){.no_retry = true});
+    enum : size_t { threads = 8 };
+    struct many_gets gets[threads];
+    struct platform_thread *t[threads];
+    uint64_t start = netclient_now_ms();
+    for (size_t i = 0; i < threads; i++) {
+        gets[i] = (struct many_gets){.c = c, .url = srv->url};
+        struct error terr;
+        CHECK(platform_thread_start(one_get, &gets[i], 0, "get", &t[i], &terr) == status_ok);
+    }
+    for (size_t i = 0; i < threads; i++) {
+        platform_thread_join(t[i]);
+        EXPECT_EQ(gets[i].failed, 0U);
+    }
+    uint64_t took = netclient_now_ms() - start;
+    // One after another would be 2,400 ms.
+    EXPECT_LT(took, 1200U);
+    server_stop(srv);
+    netclient_client_free(c);
+}
+
 // --- Cancels: a cancel from another thread ends a call where it is, in Go's words.
 
 static void hold(void *ctx, size_t hit, const struct seen *req, struct conn *c) {

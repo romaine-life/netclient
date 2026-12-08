@@ -207,6 +207,8 @@ void netclient_transfer_free(struct netclient_transfer *t) {
             clock->watch(clock, t->multi, false);
         }
     }
+    struct platform_mutex *curl_lock = &t->call->client->curl_lock;
+    platform_mutex_lock(curl_lock);
     if (t->multi != nullptr && t->easy != nullptr) {
         curl_multi_remove_handle(t->multi, t->easy);
     }
@@ -216,6 +218,7 @@ void netclient_transfer_free(struct netclient_transfer *t) {
     if (t->multi != nullptr) {
         curl_multi_cleanup(t->multi);
     }
+    platform_mutex_unlock(curl_lock);
     curl_slist_free_all(t->list);
     if (t->url != nullptr) {
         curl_url_cleanup(t->url);
@@ -231,7 +234,9 @@ void netclient_transfer_free(struct netclient_transfer *t) {
 // finish, and later reads find its end.
 static void transfer_abort(struct netclient_transfer *t) {
     if (!t->done) {
+        platform_mutex_lock(&t->call->client->curl_lock);
         curl_multi_remove_handle(t->multi, t->easy);
+        platform_mutex_unlock(&t->call->client->curl_lock);
         t->done = true;
         t->result = CURLE_OK;
     }
@@ -405,6 +410,7 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
 // Runs what curl can do now, and notes the transfer's end.
 static void transfer_step(struct netclient_transfer *t) {
     int running = 0;
+    platform_mutex_lock(&t->call->client->curl_lock);
     (void)curl_multi_perform(t->multi, &running);
     int left = 0;
     CURLMsg *msg;
@@ -414,6 +420,7 @@ static void transfer_step(struct netclient_transfer *t) {
             t->result = msg->data.result;
         }
     }
+    platform_mutex_unlock(&t->call->client->curl_lock);
 }
 
 // Waits for curl's sockets or timers, a wake from the cancel or the clock, or ms (UINT64_MAX: no
@@ -469,7 +476,10 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
         netclient_transfer_free(t);
         return status_failed;
     }
-    if (curl_multi_add_handle(t->multi, t->easy) != CURLM_OK) {
+    platform_mutex_lock(&c->curl_lock);
+    CURLMcode added = curl_multi_add_handle(t->multi, t->easy);
+    platform_mutex_unlock(&c->curl_lock);
+    if (added != CURLM_OK) {
         fault("curl_multi_add_handle failed");
     }
     if (call->cancel != nullptr) {

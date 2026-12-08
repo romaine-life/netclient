@@ -72,6 +72,7 @@ struct netclient_client *netclient_client_timed(const struct netclient_options *
         platform_mutex_init(&c->locks[i]);
     }
     platform_mutex_init(&c->faults_lock);
+    platform_mutex_init(&c->curl_lock);
     c->share = share_new(c);
     return c;
 }
@@ -89,6 +90,7 @@ void netclient_client_free(struct netclient_client *c) {
         platform_mutex_finish(&c->locks[i]);
     }
     platform_mutex_finish(&c->faults_lock);
+    platform_mutex_finish(&c->curl_lock);
     ALLOC_DROP(c->a, c->dial_faults, c->dial_fault_cap);
     ALLOC_DROP(c->a, c, 1);
 }
