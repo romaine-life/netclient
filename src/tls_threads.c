@@ -20,6 +20,7 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/threading.h>
 #include <mbedtls/x509.h>
+#include <psa/crypto.h>
 #undef MBEDTLS_THREADING_C
 #undef MBEDTLS_THREADING_ALT
 #undef MBEDTLS_PLATFORM_MEMORY
@@ -134,6 +135,18 @@ void netclient_tls_start(void) {
     (void)mbedtls_platform_set_calloc_free(tls_calloc, tls_free);
     mbedtls_threading_set_alt(tls_mutex_init, tls_mutex_free, tls_mutex_lock, tls_mutex_unlock, tls_cond_init, tls_cond_free,
                               tls_cond_signal, tls_cond_broadcast, tls_cond_wait);
+}
+
+enum status netclient_crypto_start(struct error *err) {
+    // The hooks first, once (with curl's global state, as before a first client), then PSA's
+    // crypto, which mbedTLS makes once however many threads ask.
+    netclient_outside_start();
+    psa_status_t ready = psa_crypto_init();
+    if (ready != PSA_SUCCESS) {
+        error_set(err, "mbedTLS's crypto didn't start: psa_crypto_init said %d", (int)ready);
+        return status_failed;
+    }
+    return status_ok;
 }
 
 // --- What the handshake chose and refused ---

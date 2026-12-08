@@ -204,6 +204,13 @@ struct netclient_client *netclient_shared(void);
 // Closes the connections kept open between calls.
 void netclient_close_idle_connections(struct netclient_client *c);
 
+// Readies mbedTLS for a program that uses it itself (a hash, a signature through PSA): netclient
+// starts curl and mbedTLS, so it sets mbedTLS's process-wide hooks (its memory from base, its
+// threads as platform's), once, then starts PSA's crypto (psa_crypto_init). Call it before the
+// first PSA call; any thread may, any number of times. Without the hooks psa_crypto_init fails
+// (PSA_ERROR_SERVICE_FAILURE: no mutexes).
+STATUS enum status netclient_crypto_start(struct error *err);
+
 // Whether sending a request again is safe.
 enum netclient_replay : uint8_t {
     netclient_replay_by_method,  // GET, HEAD, OPTIONS, TRACE, PUT and DELETE are
