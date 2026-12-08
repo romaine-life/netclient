@@ -6,6 +6,8 @@
 
 #include <zlib.h>
 
+#include <string.h>
+
 // A handler's state: a gate it waits on, and what a test hands it.
 struct script {
     struct gate gate;
@@ -535,20 +537,21 @@ static void maybe_gzip(void *ctx, size_t hit, const struct seen *req, struct con
         server_answer(c, "200 OK", nullptr, 0, asked);
         return;
     }
-    unsigned char packed[256];
-    z_stream z = {0};
-    if (deflateInit2(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
-        fault("deflateInit2");
+    // A gzip member with one stored (unpacked) deflate block: only inflate is built in.
+    const char text[] = "unpacked";
+    const size_t len = sizeof text - 1;
+    unsigned char packed[64] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff, 1, (unsigned char)len, 0,
+                                (unsigned char)~len, 0xff};
+    size_t n = 15;
+    memcpy(packed + n, text, len);
+    n += len;
+    uLong crc = crc32(crc32(0, nullptr, 0), (const Bytef *)text, (uInt)len);
+    for (int i = 0; i < 4; i++) {
+        packed[n++] = (unsigned char)(crc >> (8 * i));
     }
-    z.next_in = (Bytef *)"unpacked";
-    z.avail_in = 8;
-    z.next_out = packed;
-    z.avail_out = sizeof packed;
-    if (deflate(&z, Z_FINISH) != Z_STREAM_END) {
-        fault("deflate");
+    for (int i = 0; i < 4; i++) {
+        packed[n++] = (unsigned char)(len >> (8 * i));
     }
-    size_t n = sizeof packed - z.avail_out;
-    deflateEnd(&z);
     struct netclient_header encoding = {STR("Content-Encoding"), STR("gzip")};
     server_answer(c, "200 OK", &encoding, 1, (str){(const char *)packed, n});
 }
