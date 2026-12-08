@@ -1,4 +1,4 @@
-// mbedTLS's memory, from ix/base's allocator (src/outside_memory.c), and its mutexes and
+// mbedTLS's memory, from ix/base's allocator (as src/outside_memory.c says), and its mutexes and
 // condition variables, as ix/platform's (kb c-world-concurrency: threads,
 // mutexes and condition variables are platform's). mbedTLS 4's PSA crypto keeps global state, so
 // it is built with MBEDTLS_THREADING_C and MBEDTLS_THREADING_ALT (the world's list), on the
@@ -121,13 +121,13 @@ static int tls_cond_wait(mbedtls_platform_condition_variable_t *c, mbedtls_platf
     return 0;
 }
 
-// mbedTLS's calloc and free, from the process's heap (src/outside_memory.c).
+// mbedTLS's calloc and free, from the process's heap in base's C library's shape.
 static void *tls_calloc(size_t count, size_t size) {
-    return netclient_outside_grab_n(alloc_heap(), count, size, ALLOC_SITE);
+    return alloc_c_calloc(alloc_heap(), count, size, ALLOC_SITE);
 }
 
 static void tls_free(void *ptr) {
-    netclient_outside_drop(alloc_heap(), ptr, ALLOC_SITE);
+    alloc_c_free(alloc_heap(), ptr, ALLOC_SITE);
 }
 
 void netclient_tls_start(void) {

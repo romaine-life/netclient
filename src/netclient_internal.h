@@ -87,12 +87,6 @@ extern const char netclient_read_op[], netclient_write_op[], netclient_connect_o
 // mbedTLS's threads as platform's, then curl's global state. A test that uses mbedTLS or curl
 // itself calls it first.
 void netclient_outside_start(void);
-// A library's malloc, realloc and free from a: each allocation carries its size in a header, as
-// base's drop needs it. nullptr when the size overflows; running out of memory ends the process.
-void *netclient_outside_grab(struct allocator *a, size_t size, bool zeroed, struct alloc_site site);
-void *netclient_outside_grab_n(struct allocator *a, size_t count, size_t size, struct alloc_site site); // zeroed
-void *netclient_outside_resize(struct allocator *a, void *ptr, size_t size, struct alloc_site site);
-void netclient_outside_drop(struct allocator *a, void *ptr, struct alloc_site site);
 // A zlib stream's memory from a, set before inflateInit2.
 void netclient_zlib_memory(z_stream *z, struct allocator *a);
 
