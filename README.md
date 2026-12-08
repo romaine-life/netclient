@@ -30,6 +30,9 @@ It was agent-tools' `netclient` package until shared packages got repositories o
 
 ## Using it
 
+**Go** (`forgejo.romaine.life/ix/netclient`). The Go goes when its last Go importer has
+converted ([ATT-52](https://openproject.home.romaine.life/wp/ATT-52)).
+
 ```text
 require forgejo.romaine.life/ix/netclient v0.1.1
 ```
@@ -41,76 +44,117 @@ resp, err := netclient.Client().Get(url)            // the shared client, retrie
 c := netclient.New(netclient.Options{Log: logLine}) // a background tool's own log
 ```
 
-**Rust** (`netclient`, by git tag): a Go module and a Rust crate (`rust/`) with the same
-behavior, taken as [logline](https://forgejo.romaine.life/ix/logline) is. The Go
-goes when its last Go importer has converted
-([ATT-52](https://openproject.home.romaine.life/wp/ATT-52)).
+**C** (`include/netclient.h`, a component of the ix world, ORD-167, ORD-178; it replaced the
+Rust crate, which is in this repository's history up to `28d62cf`). A world component builds it
+in through Ammon, beside ix/base and ix/platform:
 
-```toml
-netclient = { git = "https://forgejo.romaine.life/ix/netclient", tag = "v0.1.2" }
+```c
+#include "netclient.h"
+
+struct netclient_response *resp = nullptr;
+struct netclient_error err;
+if (netclient_get(netclient_shared(), url, &resp, &err) != status_ok) {
+    // netclient_error_text(&err): Get "<url>": <reason>, in Go's words
+}
+struct buf body;
+buf_init(&body, alloc_heap());
+if (netclient_response_read_all(resp, &body, &err) != status_ok) {
+    // netclient_error_text(&err): the body's failure, its bytes so far in body
+}
+netclient_response_free(resp);
+buf_drop(&body);
+
+struct netclient_client *c = netclient_client_new(&(struct netclient_options){.log = log_line, .log_ctx = &log});
 ```
 
-```rust
-let resp = netclient::client().get(url)?; // the shared client, retries to stderr
-let c = netclient::Client::new(netclient::Options { log: Some(log_line), ..Default::default() });
-let resp = c.send(netclient::Request::post(url, "application/json", body).idempotent())?;
-```
+What a later port relies on:
 
-| Go | Rust |
-| --- | --- |
-| `Client()`, `New(Options)` | `client()`, `Client::new(Options)` |
-| `Options{Dial, Headers, Idle, GiveUp, FirstPause, MaxPause, Log, NoRetry}` | the same fields in snake case; `log` is `Option<Arc<dyn Fn(&str)>>` |
-| `CheckRedirect = noRedirect` | `Options { redirects: Redirects::Never, .. }` |
-| `Idempotent(req)`, `NoReplay(req)` | `Request::idempotent()`, `Request::no_replay()` |
-| `http.NewRequestWithContext(ctx, ...)` | `Request::cancel_on(&cancel)` |
-| `context.WithCancel`, `WithTimeout` (of a parent), `cancel()`, `ctx.Err()` | `Cancel::new()`, `Cancel::with_timeout(d)` (`parent.child_with_timeout(d)`, `parent.child()`), `cancel()`, `ended()` (`Ended::Canceled`, `Ended::DeadlineExceeded`); `sleep(d)` is a select on `ctx.Done()` and `time.After(d)` |
-| a client of its own for one stream's `Idle` | `Request::idle(d)`: that request's body idle limit |
-| `*url.Error`, `netDetail(err)`, `Timeout()` | `Error` (same text), `Error::detail()`, `Error::is_timeout()` |
-| `*StallError`, `*GaveUpError` | `StallError`, `GaveUpError` (`Error::gave_up()`, `body_fault(&io_err)`); a retry loop of its own over `Backoff` makes one with `GaveUpError::new(host, tried, last).with_source(err)`, as Go code builds `&GaveUpError{Host, Tried, Err}` |
-| `Backoff{...}.Next()`, `Progress()` | `Backoff { .. }.next_pause()`, `progress()` |
-| `RetryLine` | `retry_line` |
+- **Its prefix is `netclient_`** (`NETCLIENT_` for macros), in the `prefix` file the house
+  checker reads. Strings are base's `str`; owned text is base's `struct buf`; a call that can
+  fail is `STATUS enum status` with a `struct netclient_error`, whose `netclient_error_text` is
+  Go's words for it, `fault` its kind, and `timeout` and `transient` Go's `Timeout()` and
+  whether it may pass.
+- **The Go and Rust names**, as C: `Options` is `struct netclient_options` (milliseconds, a zero
+  takes Go's default; `log` and `log_ctx` take each retry line, none writes it to stderr);
+  `Client()` is `netclient_shared()`, kept for the process; `New` is `netclient_client_new`, freed
+  with `netclient_client_free` once no call runs on it. A request (`struct netclient_request`)
+  carries its method, URL, headers, body, `replay` (`netclient_replay_idempotent` is Go's
+  `Idempotent`, `netclient_replay_never` its `NoReplay`), `cancel` (Go's request context) and
+  `idle_ms` (its own idle limit). `redirects = netclient_redirects_never` is Go's
+  `CheckRedirect` returning `ErrUseLastResponse`.
+- **Cancels** (`struct netclient_cancel`) are Go's contexts: `netclient_cancel_new`,
+  `_with_timeout`, `_child`, `_child_with_timeout`, `netclient_cancel_cancel`, and
+  `netclient_cancel_ended` for `ctx.Err()`. They are counted: each holder takes a reference and
+  lets it go (`netclient_cancel_ref`, `_unref`); a response keeps its own.
+- **`struct netclient_backoff`** paces a retry loop of the caller's own (netfs's reads):
+  `netclient_backoff_next` and `_progress`, with `netclient_gave_up` and `netclient_retry_line`
+  for its words.
+- **Calls block the calling thread, and any thread may call.** Each attempt is a curl transfer
+  driven on the calling thread by a multi handle of its own, so a cancel wakes its wait; a
+  client's curl share keeps connections open between calls to the same host.
+- **Outside code**, from the world's list (ix/ix `release/outside.pin`; this repository names
+  them in `uses`): libcurl 8.23.0 for HTTP/1.1 and HTTP/2, nghttp2 1.71.0 under it, mbedTLS
+  4.1.2 for TLS, and zlib 1.3.2 to unpack a gzip answer. mbedTLS is built with
+  `MBEDTLS_THREADING_ALT`: `src/tls_threads.c` hands it ix/platform's mutexes and condition
+  variables. Their memory comes from ix/base's allocator (kb c-world-memory-model):
+  `src/outside_memory.c` wires curl's (and so nghttp2's under it), mbedTLS's (built with
+  `MBEDTLS_PLATFORM_MEMORY`) and zlib's streams' hooks to base's C library's shape
+  (`alloc_c_malloc` and the rest, ix/base#6), so a test build's leak report counts them too; `netclient_outside_start` wires
+  them once per process, before the first client. On Windows the trusted roots are the ROOT store's certificates, handed to curl as one
+  PEM bundle; on Linux, the first of the distributions' bundles that Go's crypto/x509 looks for.
+- **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (kb c-world-platforms): the
+  words an OS error code reads as, the certificates the OS trusts, and, on Windows, the socket
+  curl connects on, opened there so a refused loopback connection fails at once as Go's dialer
+  makes it. Paths and text are
+  UTF-8, UTF-16 to Windows. `src/body.c`, `src/client.c`, `src/transfer.c` and `src/url.c`, which
+  read what a server sends, are marked `// house: counter`.
 
-Calls block the calling thread; the network work runs on the crate's own two threads, so a
-call is safe from inside an async runtime. Like Go's `http.Client`, it follows up to 10
-redirects (dropping a credential on a move to another domain and the body's headers when a
-POST turns into a GET), asks for gzip and unpacks it, keeps connections open between calls
-to a host, races IPv6 against IPv4 as Go's dialer does, and fails a refused loopback
-connection at once on Windows as Go does. It verifies certificates with what Windows trusts,
-as Go's verifier did there. It speaks HTTP/2 where the server picks it by ALPN, as Go's transport negotiates it on every TLS
-connection (with Go's HTTP/2 User-Agent, `Go-http-client/2.0`), and HTTP/1.1 otherwise (NETC-1:
-the gateway before the home OpenBao refuses LIST over HTTP/1.1). `src/tests_h2.rs` checks both
-against a local TLS server. It reads no proxy from the environment.
+Like Go's `http.Client`, it follows up to 10 redirects (dropping a credential on a move to
+another domain and the body's headers when a POST turns into a GET), asks for gzip and unpacks
+it, keeps connections open between calls to a host, and fails a refused loopback connection at
+once on Windows as Go does. It speaks HTTP/2 where the server picks it by ALPN, as Go's
+transport negotiates it on every TLS connection (with Go's HTTP/2 User-Agent,
+`Go-http-client/2.0`), and HTTP/1.1 otherwise (NETC-1: the gateway before the home OpenBao
+refuses LIST over HTTP/1.1); `test/h2_test.c` checks both against a local TLS server. It reads
+no proxy from the environment.
 
-A request given a `Cancel` ends where it is once that ends, from any thread, as a Go request
+A request given a cancel ends where it is once that ends, from any thread, as a Go request
 ends with its context: connecting, waiting for headers, in a retry's or a resume's pause, or
 part-way through its body. The call fails with `Get "<url>": context canceled` (or
 `context deadline exceeded`, which is a timeout), and a body read with the bare words,
 after the bytes already read; nothing ended is retried. A request's own idle limit
-(`Request::idle`) keeps a stream that may be quiet for minutes, such as a watch, from
+(`idle_ms`) keeps a stream that may be quiet for minutes, such as a watch, from
 failing at the client's 60 seconds; Go set that on a client of its own
 ([ATT-106](https://openproject.home.romaine.life/wp/ATT-106)).
 
-Measured against the Go on 64 scripted exchanges (stalls, resets, truncations, Range
-resumes, slow headers, gateway errors, redirects, gzip, refused and unresolvable hosts): the
-101 requests the server received are identical, and the answers, errors and retry lines
-differ only in two error texts for a malformed answer (a bad status line, a bad `Location`).
-Over real HTTPS (Forgejo, OpenBao, OpenProject, badssl.com) the answers match; a certificate
-for another host reads `certificate is not valid for <host>`, where Go names the hosts the
-certificate is for.
+Known differences from Go, left as they are:
 
-Cancelling and the per-request idle limit were measured against the Go side by side on 84
-scripted exchanges (a cancel, a deadline and a parent's cancel before sending, during a TLS
-handshake never answered, waiting for headers, part-way through a body with a length,
-chunked and gzip, a body still moving, in a retry's pause after a 503 and after a dropped
-connection, in a resume's pause, waiting for a resume's headers, part-way through a resumed
-body; GET and POST; idle limits stalling, resuming, and outlasted by a quiet body): every
-error, timeout flag, status, body, body error, retry line and request the server saw is
-identical, five runs in a row.
+- A certificate for another host reads `x509: certificate is not valid for <host>`, where Go
+  names the hosts the certificate is for; a refusal mbedTLS has no Go words for reads with its
+  flags.
+- A malformed URL is worded as curl's URL parser words it.
+- On Windows the trusted roots are the ROOT store's certificates alone, where Go's verifier asks
+  Windows to build the chain (which may fetch a root Windows doesn't hold yet).
+- curl may send a request again on a fresh connection when a kept one turns out to be closed
+  before any answer, whatever its method; Go's transport does that only for a request that is
+  safe to replay.
+- `netclient_close_idle_connections` closes nothing while a call is running on the client: curl
+  won't drop a share's connections while one is in use. Go's limit of two idle connections a host
+  isn't kept; curl keeps its own pool.
+- After a 1xx answer the connection closes and Go says `net/http: HTTP/1.x transport
+  connection broken: unexpected EOF` where the C says `EOF`; a malformed status line and a
+  malformed chunk are worded as curl words them.
 
 ## Testing
 
-`go test ./...` and `cargo test`. The tests run against local test servers and a fake clock,
-so they need no network.
+```sh
+go test ./...
+ammon . --name ix/netclient --with ix/base=<checkout> --with ix/platform=<checkout> \
+    --with ix/logline=<checkout> --outside <ix/ix checkout>/release/outside.pin
+```
+
+The tests run against local test servers (`test/server.h`, and `test/h2_test.c`'s TLS server
+with a self-signed certificate made for it) and a fake clock, so they need no network.
 
 Header values holding bytes outside ASCII go as they are; control characters, refused before
 connecting with Go's `net/http: invalid header field value for "<Name>"`; spaces and tabs at
@@ -118,15 +162,11 @@ a value's ends, trimmed as Go trims them; and POST, PUT and GET through chains o
 303, 307 and 308, where once a hop drops the body its Content-Type and Content-Language never
 come back.
 
-Known differences, wording only, left as they are (hub decision, ATT-52): after a 1xx answer
-the connection closes and Go says `net/http: HTTP/1.x transport connection broken:
-unexpected EOF` where the crate says `EOF`; a malformed status line and a malformed chunk are
-worded as hyper words them, and a URL with no scheme as the url crate does.
-
 ## Shipping
 
-A library: the `release-module` topic in
+The Go: the `release-module` topic in
 [pipeline-templates](https://forgejo.romaine.life/romaine-life/pipeline-templates)' `fleet.json`
 tags each merge that changes the code, and every fleet repository whose `go.mod` requires it
 gets a take-up. Forgejo pushes it to its public GitHub copy, which `proxy.golang.org` serves
-to builds outside CI.
+to builds outside CI. The C is built into ix.exe by the world (kb c-world-birth-playbook), not
+taken by tag.

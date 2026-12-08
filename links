@@ -1,0 +1,4 @@
+# The system libraries netclient's own code calls (Ammon: a component's links file). curl, mbedTLS
+# and their kind name theirs in the world's list (ix/ix release/outside.pin).
+windows crypt32
+windows ws2_32
