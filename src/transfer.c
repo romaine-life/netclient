@@ -15,6 +15,7 @@
 
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 bool netclient_retry_status(uint16_t status) {
@@ -226,6 +227,27 @@ static void address(struct buf *out, const char *ip, long port) {
     }
 }
 
+// The address a dial meant: where curl connected, or else the URL's host and its port (a failed
+// connect leaves curl's empty).
+static void dialed(struct buf *out, CURLU *url, const char *ip, long port, str host) {
+    if (ip != nullptr && ip[0] != '\0') {
+        address(out, ip, port);
+        return;
+    }
+    char *p = nullptr;
+    long url_port = 0;
+    if (curl_url_get(url, CURLUPART_PORT, &p, CURLU_DEFAULT_PORT) == CURLUE_OK && p != nullptr) {
+        url_port = strtol(p, nullptr, 10);
+    }
+    curl_free(p);
+    struct buf h;
+    buf_init(&h, out->a);
+    buf_put(&h, host);
+    buf_put_byte(&h, '\0');
+    address(out, h.ptr, url_port);
+    buf_drop(&h);
+}
+
 // The certificate's refusal in Go's words, from mbedTLS's verify flags.
 static void verify_words(struct buf *out, long flags, str host) {
     if ((flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) != 0) {
@@ -268,11 +290,7 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
     if (code == CURLE_COULDNT_RESOLVE_HOST) {
         netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: no such host", NC_S(buf_str(&host)));
     } else if (code == CURLE_COULDNT_CONNECT) {
-        if (peer_known) {
-            address(&ends, peer_ip, peer_port);
-        } else {
-            buf_put(&ends, buf_str(&host));
-        }
+        dialed(&ends, t->url, peer_ip, peer_port, buf_str(&host));
         netclient_os_reason(&words, os);
         netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: %s: %.*s", NC_S(buf_str(&ends)), netclient_connect_op,
                         NC_S(buf_str(&words)));
@@ -282,7 +300,7 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
             netclient_fault(err, netclient_fault_dial, "dial tcp: lookup %.*s: i/o timeout", NC_S(buf_str(&host)));
             netclient_fault_timeout(err, true);
         } else if (connect == 0) {
-            address(&ends, peer_ip, peer_port);
+            dialed(&ends, t->url, peer_ip, peer_port, buf_str(&host));
             netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: i/o timeout", NC_S(buf_str(&ends)));
             netclient_fault_timeout(err, true);
         } else {
