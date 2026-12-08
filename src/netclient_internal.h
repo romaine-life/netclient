@@ -117,6 +117,13 @@ struct netclient_client {
     // The connections, names and TLS sessions its calls share, under these locks.
     CURLSH *share;
     struct platform_mutex locks[CURL_LOCK_DATA_LAST];
+    // Taken around every curl call that can move a pooled connection between transfers or let one
+    // go (perform, add, remove, cleanup), never around a wait. In curl 8.23 a connection and the
+    // transfer that last used it count their peer (Curl_peer) without a lock: one thread's
+    // curl_easy_cleanup unlinks it (Curl_close, url.c:245) while another's reuse of the connection
+    // relinks it (url_conn_reuse_adjust, url.c:1934), which the share's CONNECT lock doesn't cover
+    // (ORD-224). Calls on one client take turns at curl's work, not at their waits.
+    struct platform_mutex curl_lock;
     // Failures the next dials meet instead of connecting: tests' stand-in for Go's Base.
     struct platform_mutex faults_lock;
     struct netclient_error *dial_faults;
