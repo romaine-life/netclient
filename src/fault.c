@@ -3,7 +3,9 @@
 #include "netclient_internal.h"
 
 #include <stdarg.h>
+#include <stdckdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 str netclient_error_text(const struct netclient_error *e) {
@@ -249,4 +251,140 @@ void netclient_quote(struct buf *out, str s) {
         i += n;
     }
     buf_put_byte(out, '"');
+}
+
+// --- Sizes ---
+
+size_t netclient_plus(size_t a, size_t b) {
+    size_t r;
+    if (ckd_add(&r, a, b)) {
+        fault("netclient: %zu + %zu overflows", a, b);
+    }
+    return r;
+}
+
+size_t netclient_minus(size_t a, size_t b) {
+    size_t r;
+    if (ckd_sub(&r, a, b)) {
+        fault("netclient: %zu - %zu is below zero", a, b);
+    }
+    return r;
+}
+
+size_t netclient_times(size_t a, size_t b) {
+    size_t r;
+    if (ckd_mul(&r, a, b)) {
+        fault("netclient: %zu * %zu overflows", a, b);
+    }
+    return r;
+}
+
+// --- curl's failures in Go's words ---
+
+// Go's "a.b.c.d:port" or "[v6]:port".
+static void address(struct buf *out, const char *ip, long port) {
+    if (strchr(ip, ':') != nullptr) {
+        buf_format(out, "[%s]:%ld", ip, port);
+    } else {
+        buf_format(out, "%s:%ld", ip, port);
+    }
+}
+
+// The address a dial meant: where curl connected, or else the URL's host and its port (a failed
+// connect leaves curl's empty).
+static void dialed(struct buf *out, CURLU *url, const char *ip, long port, str host) {
+    if (ip != nullptr && ip[0] != '\0') {
+        address(out, ip, port);
+        return;
+    }
+    char *p = nullptr;
+    long url_port = 0;
+    if (curl_url_get(url, CURLUPART_PORT, &p, CURLU_DEFAULT_PORT) == CURLUE_OK && p != nullptr) {
+        url_port = strtol(p, nullptr, 10);
+    }
+    curl_free(p);
+    struct buf h;
+    buf_init(&h, out->a);
+    buf_put(&h, host);
+    buf_put_byte(&h, '\0');
+    address(out, h.ptr, url_port);
+    buf_drop(&h);
+}
+
+// curl's failure as Go words it. in_body is a failure part-way through an answer.
+void netclient_transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_body, struct netclient_error *err) {
+    struct allocator *a = t->a;
+    struct buf host, words, ends;
+    buf_init(&host, a);
+    buf_init(&words, a);
+    buf_init(&ends, a);
+    netclient_url_host(&host, t->url);
+    long os = 0;
+    (void)curl_easy_getinfo(t->easy, CURLINFO_OS_ERRNO, &os);
+    char *peer_ip = nullptr, *local_ip = nullptr;
+    long peer_port = 0, local_port = 0;
+    (void)curl_easy_getinfo(t->easy, CURLINFO_PRIMARY_IP, &peer_ip);
+    (void)curl_easy_getinfo(t->easy, CURLINFO_PRIMARY_PORT, &peer_port);
+    (void)curl_easy_getinfo(t->easy, CURLINFO_LOCAL_IP, &local_ip);
+    (void)curl_easy_getinfo(t->easy, CURLINFO_LOCAL_PORT, &local_port);
+    curl_off_t connect = 0;
+    (void)curl_easy_getinfo(t->easy, CURLINFO_CONNECT_TIME_T, &connect);
+    const char *said = t->errbuf[0] != '\0' ? t->errbuf : curl_easy_strerror(code);
+    bool peer_known = peer_ip != nullptr && peer_ip[0] != '\0';
+    // curl's codes are many and outside ours: the ones Go has words for, then curl's own.
+    if (code == CURLE_COULDNT_RESOLVE_HOST) {
+        netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: no such host", NETCLIENT_S(buf_str(&host)));
+    } else if (code == CURLE_COULDNT_CONNECT) {
+        dialed(&ends, t->url, peer_ip, peer_port, buf_str(&host));
+        netclient_os_reason(&words, os);
+        netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: %s: %.*s", NETCLIENT_S(buf_str(&ends)), netclient_connect_op,
+                        NETCLIENT_S(buf_str(&words)));
+        netclient_fault_timeout(err, netclient_os_timeout(os));
+    } else if (code == CURLE_OPERATION_TIMEDOUT) {
+        if (!peer_known) {
+            netclient_fault(err, netclient_fault_dial, "dial tcp: lookup %.*s: i/o timeout", NETCLIENT_S(buf_str(&host)));
+            netclient_fault_timeout(err, true);
+        } else if (connect == 0) {
+            dialed(&ends, t->url, peer_ip, peer_port, buf_str(&host));
+            netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: i/o timeout", NETCLIENT_S(buf_str(&ends)));
+            netclient_fault_timeout(err, true);
+        } else {
+            netclient_fault(err, netclient_fault_tls_timeout, "net/http: TLS handshake timeout");
+        }
+    } else if (code == CURLE_PEER_FAILED_VERIFICATION) {
+        long flags = 0;
+        (void)curl_easy_getinfo(t->easy, CURLINFO_SSL_VERIFYRESULT, &flags);
+        netclient_tls_verify_words(&words, flags, buf_str(&host));
+        netclient_fault(err, netclient_fault_tls, "tls: failed to verify certificate: %.*s", NETCLIENT_S(buf_str(&words)));
+    } else if (code == CURLE_SSL_CONNECT_ERROR) {
+        netclient_fault(err, netclient_fault_tls, "tls: %s", said);
+    } else if (code == CURLE_SSL_CACERT_BADFILE) {
+        netclient_fault(err, netclient_fault_other, "cannot use the system's certificates: %s", said);
+    } else if (code == CURLE_GOT_NOTHING || ((code == CURLE_RECV_ERROR || code == CURLE_SEND_ERROR) && os == 0)) {
+        // The other end closed it.
+        netclient_fault(err, in_body ? netclient_fault_unexpected_eof : netclient_fault_eof, in_body ? "unexpected EOF" : "EOF");
+    } else if (code == CURLE_PARTIAL_FILE) {
+        netclient_fault(err, netclient_fault_unexpected_eof, "unexpected EOF");
+    } else if (code == CURLE_RECV_ERROR || code == CURLE_SEND_ERROR) {
+        if (peer_known && local_ip != nullptr && local_ip[0] != '\0') {
+            buf_put_byte(&ends, ' ');
+            address(&ends, local_ip, local_port);
+            buf_put(&ends, STR("->"));
+            address(&ends, peer_ip, peer_port);
+        }
+        netclient_os_reason(&words, os);
+        netclient_fault(err, netclient_fault_io, "%s tcp%.*s: %s: %.*s", code == CURLE_SEND_ERROR ? "write" : "read",
+                        NETCLIENT_S(buf_str(&ends)), code == CURLE_SEND_ERROR ? netclient_write_op : netclient_read_op,
+                        NETCLIENT_S(buf_str(&words)));
+        netclient_fault_timeout(err, netclient_os_timeout(os));
+    } else if (code == CURLE_WEIRD_SERVER_REPLY || code == CURLE_UNSUPPORTED_PROTOCOL) {
+        netclient_fault(err, netclient_fault_other, "net/http: malformed HTTP response: %s", said);
+    } else if (code == CURLE_HTTP2 || code == CURLE_HTTP2_STREAM) {
+        netclient_fault(err, netclient_fault_other, "http2: %s", said);
+    } else {
+        netclient_fault(err, netclient_fault_other, "%s", said);
+    }
+    buf_drop(&host);
+    buf_drop(&words);
+    buf_drop(&ends);
 }

@@ -19,8 +19,8 @@ void netclient_url_host(struct buf *out, CURLU *u) {
     buf_init(&host, alloc_heap());
     (void)netclient_url_part(&host, u, CURLUPART_HOST);
     str h = buf_str(&host);
-    if (h.len >= 2 && h.ptr[0] == '[' && h.ptr[h.len - 1] == ']') {
-        h = str_slice(h, 1, h.len - 2);
+    if (h.len >= 2 && h.ptr[0] == '[' && h.ptr[netclient_minus(h.len, 1)] == ']') {
+        h = str_slice(h, 1, netclient_minus(h.len, 2));
     }
     for (size_t i = 0; i < h.len; i++) {
         char ch = h.ptr[i];
@@ -64,7 +64,7 @@ void netclient_prepared_drop(struct netclient_prepared *p) {
 
 void netclient_prepared_add(struct netclient_prepared *p, str name, str value) {
     if (p->header_count == p->header_cap) {
-        size_t cap = p->header_cap == 0 ? 8 : p->header_cap * 2;
+        size_t cap = p->header_cap == 0 ? 8 : netclient_times(p->header_cap, 2);
         p->headers = NETCLIENT_GROW(p->method.a, p->headers, p->header_cap, cap);
         p->header_cap = cap;
     }
@@ -73,7 +73,7 @@ void netclient_prepared_add(struct netclient_prepared *p, str name, str value) {
     buf_put(&p->header_text, value);
     p->headers[p->header_count].name_at = at;
     p->headers[p->header_count].name_len = name.len;
-    p->headers[p->header_count].value_at = at + name.len;
+    p->headers[p->header_count].value_at = netclient_plus(at, name.len);
     p->headers[p->header_count].value_len = value.len;
     p->header_count++;
 }

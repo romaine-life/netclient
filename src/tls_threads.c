@@ -5,15 +5,22 @@
 // slot in the tables here, one platform mutex or condition variable a slot; a slot is free again
 // once mbedTLS frees what it held. mbedTLS keeps a handful (its globals, and one a random
 // generator), so the tables are small and fixed.
+//
+// Also what curl's TLS tells: the protocol a connection's ALPN chose, which sets Go's User-Agent,
+// and a refused certificate's flags in Go's words.
 #include "netclient_internal.h"
 
 // mbedTLS's headers are read with the settings it is built with (outside.pin): its threads as
 // tls_threads.c hands them over.
 #define MBEDTLS_THREADING_C
 #define MBEDTLS_THREADING_ALT
+#include <mbedtls/ssl.h>
 #include <mbedtls/threading.h>
+#include <mbedtls/x509.h>
 #undef MBEDTLS_THREADING_C
 #undef MBEDTLS_THREADING_ALT
+
+#include <string.h>
 
 constexpr size_t tls_slots = 256;
 
@@ -113,4 +120,47 @@ static int tls_cond_wait(mbedtls_platform_condition_variable_t *c, mbedtls_platf
 void netclient_tls_threads(void) {
     mbedtls_threading_set_alt(tls_mutex_init, tls_mutex_free, tls_mutex_lock, tls_mutex_unlock, tls_cond_init, tls_cond_free,
                               tls_cond_signal, tls_cond_broadcast, tls_cond_wait);
+}
+
+// --- What the handshake chose and refused ---
+
+// The request goes out on a connection: from here some of it may reach the server. Go's
+// User-Agent follows the protocol the connection's ALPN chose.
+int netclient_tls_prerequest(void *clientp, char *conn_primary_ip, char *conn_local_ip, int conn_primary_port,
+                             int conn_local_port) {
+    (void)conn_primary_ip;
+    (void)conn_local_ip;
+    (void)conn_primary_port;
+    (void)conn_local_port;
+    struct netclient_transfer *t = clientp;
+    t->sent = true;
+    struct curl_tlssessioninfo *tls = nullptr;
+    t->h2 = false;
+    if (curl_easy_getinfo(t->easy, CURLINFO_TLS_SSL_PTR, &tls) == CURLE_OK && tls != nullptr &&
+        tls->backend == CURLSSLBACKEND_MBEDTLS && tls->internals != nullptr) {
+        const char *alpn = mbedtls_ssl_get_alpn_protocol(tls->internals);
+        t->h2 = alpn != nullptr && strcmp(alpn, "h2") == 0;
+    }
+    if (!t->agent_set) {
+        (void)curl_easy_setopt(t->easy, CURLOPT_USERAGENT, t->h2 ? "Go-http-client/2.0" : "Go-http-client/1.1");
+    }
+    return CURL_PREREQFUNC_OK;
+}
+
+// The certificate's refusal in Go's words, from mbedTLS's verify flags.
+void netclient_tls_verify_words(struct buf *out, long flags, str host) {
+    if ((flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) != 0) {
+        buf_put(out, STR("x509: certificate signed by unknown authority"));
+    } else if ((flags & (MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE)) != 0) {
+        // Windows' verifier gives Go no detail, so its text ends at the colon.
+#ifdef _WIN32
+        buf_put(out, STR("x509: certificate has expired or is not yet valid: "));
+#else
+        buf_put(out, STR("x509: certificate has expired or is not yet valid"));
+#endif
+    } else if ((flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0) {
+        buf_format(out, "x509: certificate is not valid for %.*s", NETCLIENT_S(host));
+    } else {
+        buf_format(out, "x509: certificate refused (mbedTLS flags 0x%lx)", flags);
+    }
 }

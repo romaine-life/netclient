@@ -60,23 +60,23 @@ bool netclient_content_range_starts_at(str content_range, uint64_t offset) {
     if (!str_starts_with(content_range, STR("bytes "))) {
         return false;
     }
-    str rest = str_slice(content_range, 6, content_range.len - 6);
+    str rest = str_slice(content_range, 6, SIZE_MAX);
     size_t dash = str_find(rest, STR("-"));
     uint64_t start;
     return parse_u64(str_slice(rest, 0, dash), &start) && start == offset;
 }
 
 const char *netclient_gzip_words(const char *zlib_msg) {
-    const char *msg = zlib_msg != nullptr ? zlib_msg : "";
-    bool header = strstr(msg, "header") != nullptr || strstr(msg, "compression method") != nullptr;
+    str msg = zlib_msg != nullptr ? str_from(zlib_msg) : STR("");
+    bool header = str_find(msg, STR("header")) < msg.len || str_find(msg, STR("compression method")) < msg.len;
     return header ? "gzip: invalid header" : "flate: corrupt input";
 }
 
 static bool trimmed_equal_bytes(str s) {
     while (s.len > 0 && (s.ptr[0] == ' ' || s.ptr[0] == '\t')) {
-        s = str_slice(s, 1, s.len - 1);
+        s = str_slice(s, 1, SIZE_MAX);
     }
-    while (s.len > 0 && (s.ptr[s.len - 1] == ' ' || s.ptr[s.len - 1] == '\t')) {
+    while (s.len > 0 && (s.ptr[netclient_minus(s.len, 1)] == ' ' || s.ptr[netclient_minus(s.len, 1)] == '\t')) {
         s.len--;
     }
     return netclient_same_name(s, STR("bytes"));
@@ -109,7 +109,7 @@ struct netclient_response *netclient_respond(struct netclient_call *call, struct
             continue;
         }
         if (r->heads.len == r->heads.cap) {
-            size_t cap = r->heads.cap == 0 ? 16 : r->heads.cap * 2;
+            size_t cap = r->heads.cap == 0 ? 16 : netclient_times(r->heads.cap, 2);
             r->heads.items = NETCLIENT_GROW(a, r->heads.items, r->heads.cap, cap);
             r->heads.cap = cap;
         }
@@ -119,7 +119,7 @@ struct netclient_response *netclient_respond(struct netclient_call *call, struct
         buf_put(&r->heads.text, value);
         r->heads.items[r->heads.len].name_at = at;
         r->heads.items[r->heads.len].name_len = name.len;
-        r->heads.items[r->heads.len].value_at = at + name.len;
+        r->heads.items[r->heads.len].value_at = netclient_plus(at, name.len);
         r->heads.items[r->heads.len].value_len = value.len;
         r->heads.len++;
     }
@@ -164,11 +164,12 @@ void netclient_drain_raw(struct netclient_call *call, struct netclient_transfer 
     while (total < limit) {
         size_t got = 0;
         struct netclient_error ignored;
-        size_t want = limit - total < sizeof sink ? limit - total : sizeof sink;
+        size_t left = netclient_minus(limit, total);
+        size_t want = left < sizeof sink ? left : sizeof sink;
         if (netclient_transfer_read(t, sink, want, &got, &deadline, &ignored) != status_ok || got == 0) {
             break;
         }
-        total += got;
+        total = netclient_plus(total, got);
     }
     netclient_transfer_free(t);
 }
@@ -283,7 +284,7 @@ STATUS static enum status body_skip(struct netclient_response *r, struct netclie
             netclient_fault(err, netclient_fault_unexpected_eof, "unexpected EOF");
             return status_failed;
         }
-        n -= got;
+        n = netclient_minus(n, got);
     }
     return status_ok;
 }
@@ -401,7 +402,7 @@ STATUS enum status netclient_response_read(struct netclient_response *r, char *b
         }
         r->deadline = watch_from_now(r->call);
         netclient_backoff_progress(&r->call->backoff);
-        r->n += n;
+        r->n = netclient_plus(r->n, n);
         *got = n;
         return status_ok;
     }
@@ -411,13 +412,13 @@ STATUS enum status netclient_response_read_all(struct netclient_response *r, str
     for (;;) {
         buf_reserve(out, 32 * 1024);
         size_t got = 0;
-        if (netclient_response_read(r, &out->ptr[out->len], out->cap - out->len, &got, err) != status_ok) {
+        if (netclient_response_read(r, &out->ptr[out->len], netclient_minus(out->cap, out->len), &got, err) != status_ok) {
             return status_failed;
         }
         if (got == 0) {
             return status_ok;
         }
-        out->len += got;
+        out->len = netclient_plus(out->len, got);
     }
 }
 

@@ -129,7 +129,7 @@ void netclient_close_idle_connections(struct netclient_client *c) {
 void netclient_push_dial_fault(struct netclient_client *c, const struct netclient_error *fault) {
     platform_mutex_lock(&c->faults_lock);
     if (c->dial_fault_count == c->dial_fault_cap) {
-        size_t cap = c->dial_fault_cap == 0 ? 4 : c->dial_fault_cap * 2;
+        size_t cap = c->dial_fault_cap == 0 ? 4 : netclient_times(c->dial_fault_cap, 2);
         c->dial_faults = NETCLIENT_GROW(c->a, c->dial_faults, c->dial_fault_cap, cap);
         c->dial_fault_cap = cap;
     }
@@ -265,7 +265,7 @@ STATUS static enum status round_trip(struct netclient_client *c, struct netclien
         }
         if (!failed) {
             // Drained past the watch, so a gateway's error page doesn't count as progress.
-            netclient_drain_raw(call, answer, 64 << 10);
+            netclient_drain_raw(call, answer, 64 * 1'024);
         }
         struct buf line;
         buf_init(&line, c->a);
@@ -302,8 +302,9 @@ static void op_name(struct buf *out, str method) {
 
 // A header name's byte as Go's httpguts allows it: a token character.
 static bool token_byte(unsigned char b) {
+    str others = STR("!#$%&'*+-.^_`|~");
     return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') ||
-           (b != 0 && strchr("!#$%&'*+-.^_`|~", b) != nullptr);
+           str_find(others, (str){(const char *)&b, 1}) < others.len;
 }
 
 // Go's textproto.CanonicalMIMEHeaderKey: each word's first letter upper case and the rest lower,
@@ -391,7 +392,7 @@ static bool domain_or_subdomain(str sub, str parent) {
     if (str_find(sub, STR(":")) < sub.len || str_find(sub, STR("%")) < sub.len) {
         return false;
     }
-    return sub.len > parent.len && str_ends_with(sub, parent) && sub.ptr[sub.len - parent.len - 1] == '.';
+    return sub.len > parent.len && str_ends_with(sub, parent) && sub.ptr[netclient_minus(netclient_minus(sub.len, parent.len), 1)] == '.';
 }
 
 // Go's refererForURL: the last URL without its user, unless that would send an https address to
@@ -422,8 +423,8 @@ static void drain(struct netclient_response *r) {
     char sink[2048];
     size_t total = 0, got = 0;
     struct netclient_error ignored;
-    while (total < sizeof sink && netclient_response_read(r, sink, sizeof sink - total, &got, &ignored) == status_ok && got > 0) {
-        total += got;
+    while (total < sizeof sink && netclient_response_read(r, sink, netclient_minus(sizeof sink, total), &got, &ignored) == status_ok && got > 0) {
+        total = netclient_plus(total, got);
     }
     netclient_response_free(r);
 }
@@ -453,7 +454,7 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
 
     // Go reads "http:///x" as no host at all.
     size_t sep = str_find(req->url, STR("://"));
-    str authority = sep < req->url.len ? str_slice(req->url, sep + 3, req->url.len - sep - 3) : STR("x");
+    str authority = sep < req->url.len ? str_slice(req->url, netclient_plus(sep, 3), SIZE_MAX) : STR("x");
     if (authority.len == 0 || authority.ptr[0] == '/') {
         netclient_fault(err, netclient_fault_other, "http: no Host in request URL");
         goto fail;

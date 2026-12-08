@@ -12,6 +12,12 @@
 
 #define NETCLIENT_S(s) (int)(s).len, (s).ptr
 
+// Sizes checked for overflow (kb c-world-zones-and-rules): the sums and differences here stay
+// within lengths already held, so an overflow is a bug, and faults (fault.c).
+size_t netclient_plus(size_t a, size_t b);
+size_t netclient_minus(size_t a, size_t b);
+size_t netclient_times(size_t a, size_t b);
+
 // An array grown to new_count: a first grab when it has none yet, as base's resize wants one.
 #define NETCLIENT_GROW(a, ptr, old_count, new_count)                                                                    \
     ((ptr) == nullptr ? ALLOC((a), typeof(*(ptr)), (new_count)) : ALLOC_RESIZE((a), (ptr), (old_count), (new_count)))
@@ -202,6 +208,15 @@ struct netclient_transfer {
     CURLcode result;
     bool watched; // registered with the cancel and the clock
 };
+
+// curl's failure as Go words it (fault.c); in_body is a failure part-way through an answer.
+void netclient_transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_body, struct netclient_error *err);
+// curl's prerequest callback (tls_threads.c): the request goes out on a connection, so some of it
+// may reach the server; Go's User-Agent follows the protocol the connection's ALPN chose.
+int netclient_tls_prerequest(void *clientp, char *conn_primary_ip, char *conn_local_ip, int conn_primary_port,
+                             int conn_local_port);
+// A certificate's refusal in Go's words, from mbedTLS's verify flags (tls_threads.c).
+void netclient_tls_verify_words(struct buf *out, long flags, str host);
 
 // One attempt of req: its answer's headers in *out, or a fault in err. *sent says whether a
 // connection was made, after which some of the request may have reached the server.
