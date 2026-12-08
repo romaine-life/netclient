@@ -39,6 +39,8 @@ struct netclient_clock *netclient_real_clock(void);
 void netclient_godur(struct buf *out, uint64_t ns);
 uint64_t netclient_godur_round(uint64_t ns);
 
+// Waits ms on a condition variable no one signals: a retry's pause with no cancel to end it.
+void netclient_pause_ms(uint64_t ms);
 // Milliseconds on the cancels' clock (real time, as Go's contexts keep).
 uint64_t netclient_now_ms(void);
 // The earliest deadline c or any it was made from has, in netclient_now_ms's milliseconds;
@@ -54,10 +56,10 @@ void netclient_cancel_watch(struct netclient_cancel *c, CURLM *multi, bool on);
 [[gnu::format(printf, 3, 4)]] void netclient_fault(struct netclient_error *e, enum netclient_fault kind,
                                                    const char *format, ...);
 void netclient_fault_timeout(struct netclient_error *e, bool timeout);
-void netclient_fault_ended(struct netclient_error *e, enum netclient_ended why);
-void netclient_fault_stall(struct netclient_error *e, str host, uint64_t idle_ms);
+void netclient_set_ended(struct netclient_error *e, enum netclient_ended why);
+void netclient_set_stall(struct netclient_error *e, str host, uint64_t idle_ms);
 // A give-up after tried_ms, its last failure last.
-void netclient_fault_gave_up(struct netclient_error *e, str host, uint64_t tried_ms, const struct netclient_error *last);
+void netclient_set_gave_up(struct netclient_error *e, str host, uint64_t tried_ms, const struct netclient_error *last);
 // Puts `<Op> "<url>": ` before e's detail (Go's *url.Error).
 void netclient_fault_call(struct netclient_error *e, str op, str url);
 // Go's shortError: the detail on one line, at most 160 bytes.

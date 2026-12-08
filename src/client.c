@@ -257,7 +257,7 @@ STATUS static enum status round_trip(struct netclient_client *c, struct netclien
                 *out = netclient_respond(call, answer);
                 return status_ok;
             }
-            netclient_fault_gave_up(err, buf_str(&call->host), gave_up.ms, &fault);
+            netclient_set_gave_up(err, buf_str(&call->host), gave_up.ms, &fault);
             buf_drop(&why);
             netclient_call_free(call);
             return status_failed;
@@ -274,7 +274,7 @@ STATUS static enum status round_trip(struct netclient_client *c, struct netclien
         buf_drop(&why);
         enum netclient_ended ended = c->clock->sleep(c->clock, pause, call->cancel);
         if (ended != netclient_ended_not) {
-            netclient_fault_ended(err, ended);
+            netclient_set_ended(err, ended);
             netclient_call_free(call);
             return status_failed;
         }

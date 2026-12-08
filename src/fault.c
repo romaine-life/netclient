@@ -79,7 +79,7 @@ void netclient_fault_timeout(struct netclient_error *e, bool timeout) {
     e->timeout = timeout;
 }
 
-void netclient_fault_ended(struct netclient_error *e, enum netclient_ended why) {
+void netclient_set_ended(struct netclient_error *e, enum netclient_ended why) {
     str words = netclient_ended_text(why);
     netclient_fault(e, netclient_fault_ended, "%.*s", NC_S(words));
     e->ended = why;
@@ -88,7 +88,7 @@ void netclient_fault_ended(struct netclient_error *e, enum netclient_ended why) 
     e->timeout = why == netclient_ended_deadline;
 }
 
-void netclient_fault_stall(struct netclient_error *e, str host, uint64_t idle_ms) {
+void netclient_set_stall(struct netclient_error *e, str host, uint64_t idle_ms) {
     struct buf d;
     buf_init(&d, alloc_heap());
     netclient_duration(&d, idle_ms);
@@ -111,7 +111,7 @@ static void gave_up_words(struct netclient_error *e, str host, uint64_t tried_ms
     e->fault = netclient_fault_gave_up;
 }
 
-void netclient_fault_gave_up(struct netclient_error *e, str host, uint64_t tried_ms, const struct netclient_error *last) {
+void netclient_set_gave_up(struct netclient_error *e, str host, uint64_t tried_ms, const struct netclient_error *last) {
     struct netclient_error before = *last;
     memset(e, 0, sizeof *e);
     gave_up_words(e, host, tried_ms, netclient_error_detail(&before));

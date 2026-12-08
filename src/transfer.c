@@ -264,11 +264,10 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
     (void)curl_easy_getinfo(t->easy, CURLINFO_CONNECT_TIME_T, &connect);
     const char *said = t->errbuf[0] != '\0' ? t->errbuf : curl_easy_strerror(code);
     bool peer_known = peer_ip != nullptr && peer_ip[0] != '\0';
-    switch (code) {
-    case CURLE_COULDNT_RESOLVE_HOST:
+    // curl's codes are many and outside ours: the ones Go has words for, then curl's own.
+    if (code == CURLE_COULDNT_RESOLVE_HOST) {
         netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: no such host", NC_S(buf_str(&host)));
-        break;
-    case CURLE_COULDNT_CONNECT:
+    } else if (code == CURLE_COULDNT_CONNECT) {
         if (peer_known) {
             address(&ends, peer_ip, peer_port);
         } else {
@@ -278,8 +277,7 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
         netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: %s: %.*s", NC_S(buf_str(&ends)), netclient_connect_op,
                         NC_S(buf_str(&words)));
         netclient_fault_timeout(err, netclient_os_timeout(os));
-        break;
-    case CURLE_OPERATION_TIMEDOUT:
+    } else if (code == CURLE_OPERATION_TIMEDOUT) {
         if (!peer_known) {
             netclient_fault(err, netclient_fault_dial, "dial tcp: lookup %.*s: i/o timeout", NC_S(buf_str(&host)));
             netclient_fault_timeout(err, true);
@@ -290,35 +288,22 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
         } else {
             netclient_fault(err, netclient_fault_tls_timeout, "net/http: TLS handshake timeout");
         }
-        break;
-    case CURLE_PEER_FAILED_VERIFICATION: {
+    } else if (code == CURLE_PEER_FAILED_VERIFICATION) {
         long flags = 0;
         (void)curl_easy_getinfo(t->easy, CURLINFO_SSL_VERIFYRESULT, &flags);
         verify_words(&words, flags, buf_str(&host));
         netclient_fault(err, netclient_fault_tls, "tls: failed to verify certificate: %.*s", NC_S(buf_str(&words)));
-        break;
-    }
-    case CURLE_SSL_CONNECT_ERROR:
+    } else if (code == CURLE_SSL_CONNECT_ERROR) {
         netclient_fault(err, netclient_fault_tls, "tls: %s", said);
-        break;
-    case CURLE_SSL_CACERT_BADFILE:
+    } else if (code == CURLE_SSL_CACERT_BADFILE) {
         netclient_fault(err, netclient_fault_other, "cannot use the system's certificates: %s", said);
-        break;
-    case CURLE_GOT_NOTHING:
+    } else if (code == CURLE_GOT_NOTHING || ((code == CURLE_RECV_ERROR || code == CURLE_SEND_ERROR) && os == 0)) {
+        // The other end closed it.
         netclient_fault(err, in_body ? netclient_fault_unexpected_eof : netclient_fault_eof, in_body ? "unexpected EOF" : "EOF");
-        break;
-    case CURLE_PARTIAL_FILE:
+    } else if (code == CURLE_PARTIAL_FILE) {
         netclient_fault(err, netclient_fault_unexpected_eof, "unexpected EOF");
-        break;
-    case CURLE_RECV_ERROR:
-    case CURLE_SEND_ERROR:
-        if (os == 0) {
-            // The other end closed it.
-            netclient_fault(err, in_body ? netclient_fault_unexpected_eof : netclient_fault_eof,
-                            in_body ? "unexpected EOF" : "EOF");
-            break;
-        }
-        if (peer_known && local_ip != nullptr && local_ip[0] != '\0') {
+    } else if (code == CURLE_RECV_ERROR || code == CURLE_SEND_ERROR) {
+        if (peer_known && local_ip != nullptr && local_ip[0] != ' ') {
             buf_put_byte(&ends, ' ');
             address(&ends, local_ip, local_port);
             buf_put(&ends, STR("->"));
@@ -329,18 +314,12 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
                         NC_S(buf_str(&ends)), code == CURLE_SEND_ERROR ? netclient_write_op : netclient_read_op,
                         NC_S(buf_str(&words)));
         netclient_fault_timeout(err, netclient_os_timeout(os));
-        break;
-    case CURLE_WEIRD_SERVER_REPLY:
-    case CURLE_UNSUPPORTED_PROTOCOL:
+    } else if (code == CURLE_WEIRD_SERVER_REPLY || code == CURLE_UNSUPPORTED_PROTOCOL) {
         netclient_fault(err, netclient_fault_other, "net/http: malformed HTTP response: %s", said);
-        break;
-    case CURLE_HTTP2:
-    case CURLE_HTTP2_STREAM:
+    } else if (code == CURLE_HTTP2 || code == CURLE_HTTP2_STREAM) {
         netclient_fault(err, netclient_fault_other, "http2: %s", said);
-        break;
-    default:
+    } else {
         netclient_fault(err, netclient_fault_other, "%s", said);
-        break;
     }
     buf_drop(&host);
     buf_drop(&words);
@@ -578,7 +557,7 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
     if (call->cancel != nullptr) {
         enum netclient_ended why = netclient_cancel_ended(call->cancel);
         if (why != netclient_ended_not) {
-            netclient_fault_ended(err, why);
+            netclient_set_ended(err, why);
             return status_failed;
         }
     }
@@ -614,7 +593,7 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
             enum netclient_ended why = netclient_cancel_ended(call->cancel);
             if (why != netclient_ended_not) {
                 *sent = t->sent;
-                netclient_fault_ended(err, why);
+                netclient_set_ended(err, why);
                 netclient_transfer_free(t);
                 return status_failed;
             }
@@ -664,7 +643,7 @@ STATUS enum status netclient_transfer_read(struct netclient_transfer *t, char *b
         }
         if (deadline != nullptr && *deadline != 0 && clock->now(clock) >= *deadline) {
             transfer_abort(t);
-            netclient_fault_stall(err, buf_str(&call->host), call->idle_ms);
+            netclient_set_stall(err, buf_str(&call->host), call->idle_ms);
             return status_failed;
         }
         if (t->done) {
@@ -681,7 +660,7 @@ STATUS enum status netclient_transfer_read(struct netclient_transfer *t, char *b
             if (why != netclient_ended_not) {
                 // The caller's cancel ended the read: the connection goes, as Go's does.
                 transfer_abort(t);
-                netclient_fault_ended(err, why);
+                netclient_set_ended(err, why);
                 return status_failed;
             }
         }

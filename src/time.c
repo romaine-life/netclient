@@ -16,8 +16,23 @@ static enum netclient_ended real_sleep(struct netclient_clock *self, uint64_t ms
     if (cancel != nullptr) {
         return netclient_cancel_sleep(cancel, ms);
     }
-    platform_sleep_ms(ms);
+    netclient_pause_ms(ms);
     return netclient_ended_not;
+}
+
+void netclient_pause_ms(uint64_t ms) {
+    struct platform_mutex lock;
+    struct platform_cond cond;
+    platform_mutex_init(&lock);
+    platform_cond_init(&cond);
+    uint64_t until = platform_timer_ms() + ms;
+    platform_mutex_lock(&lock);
+    for (uint64_t now = platform_timer_ms(); now < until; now = platform_timer_ms()) {
+        (void)platform_cond_wait_ms(&cond, &lock, until - now);
+    }
+    platform_mutex_unlock(&lock);
+    platform_cond_finish(&cond);
+    platform_mutex_finish(&lock);
 }
 
 struct netclient_clock *netclient_real_clock(void) {

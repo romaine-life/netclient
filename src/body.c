@@ -299,7 +299,7 @@ static bool body_resume(struct netclient_response *r, struct netclient_error *er
         uint64_t pause = 0;
         struct netclient_error gave_up;
         if (!netclient_call_next(call, &pause, &gave_up)) {
-            netclient_fault_gave_up(err, buf_str(&call->host), gave_up.ms, &last);
+            netclient_set_gave_up(err, buf_str(&call->host), gave_up.ms, &last);
             return false;
         }
         struct buf line;

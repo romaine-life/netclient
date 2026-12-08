@@ -653,7 +653,7 @@ static void hold(void *ctx, size_t hit, const struct seen *req, struct conn *c) 
 }
 
 static void cancel_later(void *arg) {
-    platform_sleep_ms(50);
+    netclient_pause_ms(50);
     netclient_cancel_cancel(arg);
 }
 

@@ -82,7 +82,7 @@ TEST(retry_line_is_gos) {
 
 TEST(duration_in_a_stall_is_gos) {
     struct netclient_error e;
-    netclient_fault_stall(&e, STR("h:1"), 60'000);
+    netclient_set_stall(&e, STR("h:1"), 60'000);
     EXPECT_STR_EQ(netclient_error_text(&e), STR("no data from h:1 for 1m0s"));
     EXPECT_EQ(e.fault, netclient_fault_stall);
     EXPECT(e.transient);
@@ -171,7 +171,7 @@ TEST(sleep_ends_early_when_cancelled) {
     struct platform_thread *t = nullptr;
     struct error err;
     CHECK(platform_thread_start(sleep_long, &slept, 0, "sleeper", &t, &err) == status_ok);
-    platform_sleep_ms(20);
+    netclient_pause_ms(20);
     netclient_cancel_cancel(c);
     platform_thread_join(t);
     EXPECT_EQ(slept.why, netclient_ended_canceled);
