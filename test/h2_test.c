@@ -4,7 +4,9 @@
 // HTTP/2 User-Agent and its body, reuses its connection, and a LIST goes through as the method it
 // is (the reason for HTTP/2: the gateway before OpenBao refuses LIST over HTTP/1.1, and the real
 // OpenBao's LIST is the live proof). The Rust tests_h2.rs; its server is mbedTLS and nghttp2's.
-#include "helpers.h"
+#include "../src/netclient_internal.h"
+
+#include <ammon_test.h>
 
 #include <mbedtls/pk.h>
 #include <mbedtls/ssl.h>
@@ -558,6 +560,15 @@ static void server_stop(struct server *srv) {
 #ifdef _WIN32
     WSACleanup();
 #endif
+}
+
+// Whether a call came back ok, its error printed when not.
+static bool said_ok(enum status s, const struct netclient_error *err) {
+    if (s != status_ok) {
+        str text = netclient_error_text(err);
+        fprintf(stderr, "  error: %.*s\n", NC_S(text));
+    }
+    return s == status_ok;
 }
 
 static struct netclient_client *client(void) {
