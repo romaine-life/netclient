@@ -16,6 +16,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 typedef SOCKET server_socket;
+typedef int server_count; // what send and recv return
 #define SERVER_NO_SOCKET INVALID_SOCKET
 #define server_close closesocket
 #define SERVER_SHUT_BOTH SD_BOTH
@@ -26,6 +27,7 @@ typedef SOCKET server_socket;
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int server_socket;
+typedef ssize_t server_count; // what send and recv return
 #define SERVER_NO_SOCKET (-1)
 #define server_close close
 #define SERVER_SHUT_BOTH SHUT_RDWR
@@ -132,7 +134,7 @@ struct conn {
 static void server_send(struct conn *c, str bytes) {
     size_t at = 0;
     while (at < bytes.len) {
-        int n = send(c->s, bytes.ptr + at, (int)(bytes.len - at), 0);
+        server_count n = send(c->s, bytes.ptr + at, (int)(bytes.len - at), 0);
         if (n <= 0) {
             return;
         }
@@ -185,7 +187,7 @@ static int conn_byte(struct conn *c) {
                 return -1;
             }
         }
-        int n = recv(c->s, c->in, (int)sizeof c->in, 0);
+        server_count n = recv(c->s, c->in, (int)sizeof c->in, 0);
         if (n <= 0) {
             return -1;
         }
@@ -409,6 +411,9 @@ static uint16_t server_closed_port(void) {
     (void)WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
     server_socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == SERVER_NO_SOCKET) {
+        fault("test: can't open a socket");
+    }
     struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = 0};
     at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t size = sizeof at;

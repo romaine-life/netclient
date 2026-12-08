@@ -23,10 +23,28 @@
 #include <stdio.h>
 #include <string.h>
 
+// mbedTLS's ECP code counts its point additions, doublings and field multiplications in three
+// plain globals (add_count, dbl_count, mul_count in ecp.c) when built with MBEDTLS_SELF_TEST,
+// which its default config turns on and the world's list can't turn off: a pin carries flags, not
+// a config header. The counters feed only mbedTLS's own self-test. This test's server and client
+// handshake at once in one process, so ThreadSanitizer sees two threads bump them. That race is
+// mbedTLS's, on counters nothing here reads, so TSan's built-in suppressions skip those three
+// globals and nothing else.
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+const char *__tsan_default_suppressions(void); // NOLINT(bugprone-reserved-identifier): TSan's hook
+const char *__tsan_default_suppressions(void) { // NOLINT(bugprone-reserved-identifier): TSan's hook
+    return "race:add_count\nrace:dbl_count\nrace:mul_count\n";
+}
+#endif
+#endif
+
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 typedef SOCKET h2_socket;
+typedef int h2_count; // what send and recv return
+#define H2_NO_SOCKET INVALID_SOCKET
 #define h2_close closesocket
 #define H2_SHUT_BOTH SD_BOTH
 #else
@@ -36,6 +54,8 @@ typedef SOCKET h2_socket;
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int h2_socket;
+typedef ssize_t h2_count; // what send and recv return
+#define H2_NO_SOCKET (-1)
 #define h2_close close
 #define H2_SHUT_BOTH SHUT_RDWR
 #endif
@@ -153,8 +173,8 @@ static void keep(struct server *srv, struct seen *s) {
 // mbedTLS's reads and writes over the socket; a read looks every 50 ms whether the server stops.
 static int bio_send(void *ctx, const unsigned char *buf, size_t len) {
     struct conn *c = ctx;
-    int n = send(c->s, (const char *)buf, (int)len, 0);
-    return n < 0 ? MBEDTLS_ERR_SSL_INTERNAL_ERROR : n;
+    h2_count n = send(c->s, (const char *)buf, (int)len, 0);
+    return n < 0 ? MBEDTLS_ERR_SSL_INTERNAL_ERROR : (int)n;
 }
 
 static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
@@ -172,8 +192,8 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
             return MBEDTLS_ERR_SSL_CONN_EOF;
         }
     }
-    int n = recv(c->s, (char *)buf, (int)len, 0);
-    return n < 0 ? MBEDTLS_ERR_SSL_INTERNAL_ERROR : n == 0 ? MBEDTLS_ERR_SSL_CONN_EOF : n;
+    h2_count n = recv(c->s, (char *)buf, (int)len, 0);
+    return n < 0 ? MBEDTLS_ERR_SSL_INTERNAL_ERROR : n == 0 ? MBEDTLS_ERR_SSL_CONN_EOF : (int)n;
 }
 
 static bool tls_write(struct conn *c, const unsigned char *p, size_t n) {
@@ -545,6 +565,9 @@ static struct server *server_start(const char *const *alpn) {
     netclient_test_roots((str){cert_pem, sizeof cert_pem - 1});
 
     srv->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (srv->listener == H2_NO_SOCKET) {
+        fault("h2 server: can't open a socket");
+    }
     struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = 0};
     at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t size = sizeof at;

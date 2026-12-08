@@ -4,6 +4,9 @@
 # answer, and nghttp2, which curl uses and test/h2_test.c's server speaks.
 ix/base
 ix/platform
+# platform's core.h names logline's levels (enum logline_level) in its log calls, so netclient
+# reads logline's header through it.
+ix/logline
 curl
 mbedtls
 nghttp2
