@@ -141,8 +141,7 @@ static bool read_exact(struct netclient_response *r, char *buf, size_t n) {
 static inline bool said_ok(enum status s, const struct netclient_error *err) {
     if (s != status_ok) {
         str text = netclient_error_text(err);
-        fprintf(stderr, "  error: %.*s
-", NC_S(text));
+        fprintf(stderr, "  error: %.*s\n", NC_S(text));
     }
     return s == status_ok;
 }
