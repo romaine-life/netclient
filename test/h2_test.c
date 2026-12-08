@@ -8,8 +8,8 @@
 
 #include <ammon_test.h>
 
-// mbedTLS's headers are read with the settings it is built with (outside.pin): its threads as
-// tls_threads.c hands them over.
+// mbedTLS's headers are read with the settings it is built with (the world's list): its threads
+// as tls_threads.c hands them over.
 #define MBEDTLS_THREADING_C
 #define MBEDTLS_THREADING_ALT
 #include <mbedtls/pk.h>

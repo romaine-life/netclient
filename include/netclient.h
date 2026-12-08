@@ -2,7 +2,7 @@
 // lossy links (hotel Wi-Fi: a quarter-second round trip and a third of packets lost, the tunnel
 // home still working), where a fixed total timeout fails a transfer that was still moving and an
 // agent reads "the network is down". The C of ix/netclient's Rust, on libcurl (HTTP/1.1, and
-// HTTP/2 by ALPN through nghttp2), mbedTLS and zlib (outside.pin).
+// HTTP/2 by ALPN through nghttp2), mbedTLS and zlib (the world's list, ix/ix release/outside.pin).
 //
 // - No total-duration cap. Connecting (dial and TLS) is bounded by dial_ms, the wait for response
 //   headers by headers_ms, and a body by idle_ms: a body fails only after idle_ms passes with no

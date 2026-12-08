@@ -1,3 +1,10 @@
-# What ix/netclient builds against (pipeline-templates suites/c/uses.mjs).
+# What ix/netclient builds against (pipeline-templates suites/c/uses.mjs): the world's components,
+# and the outside libraries the world's list pins (ix/ix release/outside.pin). curl for HTTP/1.1 and
+# HTTP/2, mbedTLS for TLS (src/tls_threads.c hands it platform's threads), zlib to unpack a gzip
+# answer, and nghttp2, which curl uses and test/h2_test.c's server speaks.
 ix/base
 ix/platform
+curl
+mbedtls
+nghttp2
+zlib

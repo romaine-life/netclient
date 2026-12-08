@@ -1,17 +1,17 @@
 // mbedTLS's mutexes and condition variables, as ix/platform's (kb c-world-concurrency: threads,
 // mutexes and condition variables are platform's). mbedTLS 4's PSA crypto keeps global state, so
-// it is built with MBEDTLS_THREADING_C and MBEDTLS_THREADING_ALT (outside.pin), on the placeholder
-// types of mbedTLS's own tests/include/alt-dummy/threading_alt.h: an int each. That int names a
-// slot in the tables here, one platform mutex or condition variable a slot; a slot is free again
-// once mbedTLS frees what it held. mbedTLS keeps a handful (its globals, and one a random
+// it is built with MBEDTLS_THREADING_C and MBEDTLS_THREADING_ALT (the world's list), on the
+// placeholder types of mbedTLS's own tests/include/alt-dummy/threading_alt.h: an int each. That int
+// names a slot in the tables here, one platform mutex or condition variable a slot; a slot is free
+// again once mbedTLS frees what it held. mbedTLS keeps a handful (its globals, and one a random
 // generator), so the tables are small and fixed.
 //
 // Also what curl's TLS tells: the protocol a connection's ALPN chose, which sets Go's User-Agent,
 // and a refused certificate's flags in Go's words.
 #include "netclient_internal.h"
 
-// mbedTLS's headers are read with the settings it is built with (outside.pin): its threads as
-// tls_threads.c hands them over.
+// mbedTLS's headers are read with the settings it is built with (the world's list): its threads
+// as tls_threads.c hands them over.
 #define MBEDTLS_THREADING_C
 #define MBEDTLS_THREADING_ALT
 #include <mbedtls/ssl.h>

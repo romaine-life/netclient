@@ -7,7 +7,7 @@
 
 #include "netclient.h"
 
-// curl is linked in (outside.pin); its functions' dllimport on Windows lld resolves to them.
+// curl is linked in (the world's list); its functions' dllimport on Windows lld resolves to them.
 #include <curl/curl.h>
 
 #define NETCLIENT_S(s) (int)(s).len, (s).ptr
