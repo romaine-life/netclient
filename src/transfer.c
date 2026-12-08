@@ -303,7 +303,7 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
     } else if (code == CURLE_PARTIAL_FILE) {
         netclient_fault(err, netclient_fault_unexpected_eof, "unexpected EOF");
     } else if (code == CURLE_RECV_ERROR || code == CURLE_SEND_ERROR) {
-        if (peer_known && local_ip != nullptr && local_ip[0] != ' ') {
+        if (peer_known && local_ip != nullptr && local_ip[0] != '\0') {
             buf_put_byte(&ends, ' ');
             address(&ends, local_ip, local_port);
             buf_put(&ends, STR("->"));
