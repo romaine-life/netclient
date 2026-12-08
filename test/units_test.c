@@ -3,6 +3,9 @@
 #include "../src/netclient_internal.h"
 
 #include <ammon_test.h>
+#include <zlib.h>
+
+#include <stdio.h>
 
 static void dur(uint64_t ns, const char *want) {
     struct buf b;
@@ -115,6 +118,39 @@ TEST(a_short_error_is_one_line_of_at_most_160_bytes) {
     EXPECT(str_starts_with(buf_str(&b), STR("a b c 000")));
     EXPECT(str_ends_with(buf_str(&b), STR("...")));
     buf_drop(&b);
+}
+
+TEST(content_range_start) {
+    EXPECT(netclient_content_range_starts_at(STR("bytes 40-99/100"), 40));
+    EXPECT(!netclient_content_range_starts_at(STR("bytes 41-99/100"), 40));
+    EXPECT(!netclient_content_range_starts_at(STR("40-99/100"), 40));
+    EXPECT(!netclient_content_range_starts_at(STR("bytes x-99/100"), 40));
+}
+
+// zlib's own message for what it read, as the body unpacks it.
+static const char *inflate_says(const char *bytes, size_t n) {
+    static char msg[64];
+    z_stream z = {0};
+    if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK) {
+        return "inflateInit2 failed";
+    }
+    char out[64];
+    z.next_in = (Bytef *)bytes;
+    z.avail_in = (uInt)n;
+    z.next_out = (Bytef *)out;
+    z.avail_out = sizeof out;
+    int r = inflate(&z, Z_NO_FLUSH);
+    snprintf(msg, sizeof msg, "%s", r == Z_DATA_ERROR && z.msg != nullptr ? z.msg : "no data error");
+    inflateEnd(&z);
+    return msg;
+}
+
+TEST(gzip_errors_read_as_go_words_them) {
+    // Not gzip at all: a bad header.
+    EXPECT_CSTR_EQ(netclient_gzip_words(inflate_says("not gzip", 8)), "gzip: invalid header");
+    // A gzip header, then a block of a type deflate doesn't have.
+    const char bad_block[] = {0x1f, (char)0x8b, 8, 0, 0, 0, 0, 0, 0, (char)0xff, 0x07};
+    EXPECT_CSTR_EQ(netclient_gzip_words(inflate_says(bad_block, sizeof bad_block)), "flate: corrupt input");
 }
 
 // --- Cancels.

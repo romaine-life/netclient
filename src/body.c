@@ -55,8 +55,7 @@ static bool parse_u64(str s, uint64_t *out) {
     return true;
 }
 
-// Whether a Content-Range header starts at offset.
-static bool starts_at(str content_range, uint64_t offset) {
+bool netclient_content_range_starts_at(str content_range, uint64_t offset) {
     if (!str_starts_with(content_range, STR("bytes "))) {
         return false;
     }
@@ -64,6 +63,12 @@ static bool starts_at(str content_range, uint64_t offset) {
     size_t dash = str_find(rest, STR("-"));
     uint64_t start;
     return parse_u64(str_slice(rest, 0, dash), &start) && start == offset;
+}
+
+const char *netclient_gzip_words(const char *zlib_msg) {
+    const char *msg = zlib_msg != nullptr ? zlib_msg : "";
+    bool header = strstr(msg, "header") != nullptr || strstr(msg, "compression method") != nullptr;
+    return header ? "gzip: invalid header" : "flate: corrupt input";
 }
 
 static bool trimmed_equal_bytes(str s) {
@@ -248,9 +253,7 @@ STATUS static enum status body_inner(struct netclient_response *r, char *buf, si
         }
         if (z == Z_DATA_ERROR || z == Z_NEED_DICT || z == Z_STREAM_ERROR || z == Z_MEM_ERROR) {
             // Go's words: a bad gzip header, or a deflate stream that doesn't decode.
-            const char *msg = r->z.msg != nullptr ? r->z.msg : "";
-            bool header = strstr(msg, "header") != nullptr || strstr(msg, "compression method") != nullptr;
-            netclient_fault(err, netclient_fault_other, "%s", header ? "gzip: invalid header" : "flate: corrupt input");
+            netclient_fault(err, netclient_fault_other, "%s", netclient_gzip_words(r->z.msg));
             return status_failed;
         }
         if (made > 0) {
@@ -338,7 +341,7 @@ static bool body_resume(struct netclient_response *r, struct netclient_error *er
         str content_range = header_or_empty(&next->heads, STR("Content-Range"));
         str etag = header_or_empty(&next->heads, STR("ETag"));
         r->deadline = watch_from_now(call);
-        if (next->status == 206 && starts_at(content_range, r->n)) {
+        if (next->status == 206 && netclient_content_range_starts_at(content_range, r->n)) {
             // Carries on from here.
         } else if (next->status == 200 && r->etag.len > 0 && str_eq(etag, buf_str(&r->etag))) {
             if (body_skip(r, next, r->n, &failed) != status_ok) {

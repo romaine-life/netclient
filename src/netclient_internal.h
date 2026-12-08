@@ -229,6 +229,11 @@ struct netclient_response *netclient_respond(struct netclient_call *call, struct
 // Reads up to limit bytes of an answer straight from its connection, as a retried gateway's error
 // page is, so they aren't progress; the connection is kept if that was all of it. Frees t.
 void netclient_drain_raw(struct netclient_call *call, struct netclient_transfer *t, size_t limit);
+// Whether a Content-Range header starts at offset.
+bool netclient_content_range_starts_at(str content_range, uint64_t offset);
+// Go's words for zlib's message on a body that doesn't unpack: a bad gzip header, or a deflate
+// stream that doesn't decode.
+const char *netclient_gzip_words(const char *zlib_msg);
 // Frees a call (client.c); nullptr is none.
 void netclient_call_free(struct netclient_call *call);
 
