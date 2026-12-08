@@ -23,22 +23,6 @@
 #include <stdio.h>
 #include <string.h>
 
-// mbedTLS's ECP code counts its point additions, doublings and field multiplications in three
-// plain globals (add_count, dbl_count, mul_count in ecp.c) when built with MBEDTLS_SELF_TEST,
-// which its default config turns on and the world's list can't turn off: a pin carries flags, not
-// a config header. The counters feed only mbedTLS's own self-test. This test's server and client
-// handshake at once in one process, so ThreadSanitizer sees two threads bump them. That race is
-// mbedTLS's, on counters nothing here reads, so TSan's built-in suppressions skip those three
-// globals and nothing else.
-#if defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-const char *__tsan_default_suppressions(void); // NOLINT(bugprone-reserved-identifier): TSan's hook
-const char *__tsan_default_suppressions(void) { // NOLINT(bugprone-reserved-identifier): TSan's hook
-    return "race:add_count\nrace:dbl_count\nrace:mul_count\n";
-}
-#endif
-#endif
-
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
