@@ -414,31 +414,48 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     struct netclient_client *c = t->call->client;
     CURL *e = t->easy;
     str method = buf_str(&req->method);
-    bool ok = curl_easy_setopt(e, CURLOPT_CURLU, t->url) == CURLE_OK && curl_easy_setopt(e, CURLOPT_SHARE, c->share) == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_NOSIGNAL, 1L) == CURLE_OK &&
-              // No proxy from the environment, as the Rust read none.
-              curl_easy_setopt(e, CURLOPT_PROXY, "") == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_CONNECTTIMEOUT_MS, (long)c->dial_ms) == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS) == CURLE_OK &&
-              // Go's dialer starts the other address family 300 ms after the first.
-              curl_easy_setopt(e, CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS, 300L) == CURLE_OK &&
-              // Keep-alive probes every 30 s, as Go's dialer sets them.
-              curl_easy_setopt(e, CURLOPT_TCP_KEEPALIVE, 1L) == CURLE_OK && curl_easy_setopt(e, CURLOPT_TCP_KEEPIDLE, 30L) == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_TCP_KEEPINTVL, 30L) == CURLE_OK && curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, 0L) == CURLE_OK &&
-              // gzip is unpacked by the body, only when it was asked for.
-              curl_easy_setopt(e, CURLOPT_HTTP_CONTENT_DECODING, 0L) == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_ERRORBUFFER, t->errbuf) == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_HEADERFUNCTION, on_header) == CURLE_OK && curl_easy_setopt(e, CURLOPT_HEADERDATA, t) == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_WRITEFUNCTION, on_body) == CURLE_OK && curl_easy_setopt(e, CURLOPT_WRITEDATA, t) == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_PREREQFUNCTION, on_prerequest) == CURLE_OK &&
-              curl_easy_setopt(e, CURLOPT_PREREQDATA, t) == CURLE_OK;
+    // The first setting curl refused, by name.
+    const char *refused = nullptr;
+    CURLcode refused_why = CURLE_OK;
+#define SET(option, value)                                                                                         \
+    do {                                                                                                           \
+        if (refused == nullptr) {                                                                                  \
+            CURLcode set_ = curl_easy_setopt(e, option, value);                                                    \
+            if (set_ != CURLE_OK) {                                                                                \
+                refused = #option;                                                                                 \
+                refused_why = set_;                                                                                \
+            }                                                                                                      \
+        }                                                                                                          \
+    } while (0)
+    SET(CURLOPT_CURLU, t->url);
+    SET(CURLOPT_SHARE, c->share);
+    SET(CURLOPT_NOSIGNAL, 1L);
+    // No proxy: curl is built without one, as the Rust read none from the environment.
+    SET(CURLOPT_CONNECTTIMEOUT_MS, (long)c->dial_ms);
+    SET(CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+    // Go's dialer starts the other address family 300 ms after the first.
+    SET(CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS, 300L);
+    // Keep-alive probes every 30 s, as Go's dialer sets them.
+    SET(CURLOPT_TCP_KEEPALIVE, 1L);
+    SET(CURLOPT_TCP_KEEPIDLE, 30L);
+    SET(CURLOPT_TCP_KEEPINTVL, 30L);
+    SET(CURLOPT_FOLLOWLOCATION, 0L);
+    // gzip is unpacked by the body, only when it was asked for.
+    SET(CURLOPT_HTTP_CONTENT_DECODING, 0L);
+    SET(CURLOPT_ERRORBUFFER, t->errbuf);
+    SET(CURLOPT_HEADERFUNCTION, on_header);
+    SET(CURLOPT_HEADERDATA, t);
+    SET(CURLOPT_WRITEFUNCTION, on_body);
+    SET(CURLOPT_WRITEDATA, t);
+    SET(CURLOPT_PREREQFUNCTION, on_prerequest);
+    SET(CURLOPT_PREREQDATA, t);
 #ifdef _WIN32
-    ok = ok && curl_easy_setopt(e, CURLOPT_OPENSOCKETFUNCTION, netclient_os_open_socket) == CURLE_OK;
+    SET(CURLOPT_OPENSOCKETFUNCTION, netclient_os_open_socket);
 #endif
     // The certificates: a test's, or what the OS trusts.
     if (test_roots_set) {
         struct curl_blob blob = {.data = test_roots.ptr, .len = test_roots.len, .flags = CURL_BLOB_COPY};
-        ok = ok && curl_easy_setopt(e, CURLOPT_CAINFO_BLOB, &blob) == CURLE_OK;
+        SET(CURLOPT_CAINFO_BLOB, &blob);
     } else {
         struct curl_blob blob = {.data = nullptr, .len = 0, .flags = CURL_BLOB_NOCOPY};
         const char *path = nullptr;
@@ -448,9 +465,9 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
             return status_failed;
         }
         if (blob.data != nullptr) {
-            ok = ok && curl_easy_setopt(e, CURLOPT_CAINFO_BLOB, &blob) == CURLE_OK;
+            SET(CURLOPT_CAINFO_BLOB, &blob);
         } else if (path != nullptr) {
-            ok = ok && curl_easy_setopt(e, CURLOPT_CAINFO, path) == CURLE_OK;
+            SET(CURLOPT_CAINFO, path);
         }
     }
 
@@ -458,13 +475,13 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     bool body_method = str_eq(method, STR("POST")) || str_eq(method, STR("PUT")) || str_eq(method, STR("PATCH"));
     bool post_fields = req->has_body || body_method;
     if (str_eq(method, STR("HEAD"))) {
-        ok = ok && curl_easy_setopt(e, CURLOPT_NOBODY, 1L) == CURLE_OK;
+        SET(CURLOPT_NOBODY, 1L);
     } else if ((method.len == 0 || str_eq(method, STR("GET"))) && !post_fields) {
-        ok = ok && curl_easy_setopt(e, CURLOPT_HTTPGET, 1L) == CURLE_OK;
+        SET(CURLOPT_HTTPGET, 1L);
     } else {
         if (post_fields) {
-            ok = ok && curl_easy_setopt(e, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)req->body.len) == CURLE_OK &&
-                 curl_easy_setopt(e, CURLOPT_POSTFIELDS, req->body.len > 0 ? req->body.ptr : "") == CURLE_OK;
+            SET(CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)req->body.len);
+            SET(CURLOPT_POSTFIELDS, req->body.len > 0 ? req->body.ptr : "");
         }
         if (!str_eq(method, STR("POST"))) {
             struct buf m;
@@ -472,7 +489,7 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
             buf_put(&m, method.len == 0 ? STR("GET") : method);
             buf_put_byte(&m, '\0');
             // CURLOPT_CUSTOMREQUEST copies the string.
-            ok = ok && curl_easy_setopt(e, CURLOPT_CUSTOMREQUEST, m.ptr) == CURLE_OK;
+            SET(CURLOPT_CUSTOMREQUEST, m.ptr);
             buf_drop(&m);
         }
     }
@@ -488,7 +505,7 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     }
     t->agent_set = netclient_prepared_has(req, STR("User-Agent"));
     if (!t->agent_set) {
-        ok = ok && curl_easy_setopt(e, CURLOPT_USERAGENT, "Go-http-client/1.1") == CURLE_OK;
+        SET(CURLOPT_USERAGENT, "Go-http-client/1.1");
     }
     if (!netclient_prepared_has(req, STR("Accept"))) {
         t->list = list_raw(t->list, "Accept:");
@@ -502,9 +519,11 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     if (t->gzip_asked) {
         t->list = list_raw(t->list, "Accept-Encoding: gzip");
     }
-    ok = ok && curl_easy_setopt(e, CURLOPT_HTTPHEADER, t->list) == CURLE_OK;
-    if (!ok) {
-        netclient_fault(err, netclient_fault_other, "net/http: invalid request: curl refused a setting");
+    SET(CURLOPT_HTTPHEADER, t->list);
+#undef SET
+    if (refused != nullptr) {
+        netclient_fault(err, netclient_fault_other, "net/http: invalid request: curl refused %s: %s", refused,
+                        curl_easy_strerror(refused_why));
         return status_failed;
     }
     return status_ok;
