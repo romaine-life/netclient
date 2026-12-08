@@ -402,19 +402,6 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     return status_ok;
 }
 
-// The result a finished transfer's message carries: curl's CURLMsg is a tagged union (msg the tag,
-// data the union) with no accessor of its own, so this is it: it checks the tag, then reads the
-// union's bytes as the member the tag names.
-static CURLcode done_result(const CURLMsg *m) {
-    if (m->msg != CURLMSG_DONE) {
-        fault("netclient: a curl message that isn't a transfer's end read as one");
-    }
-    CURLcode result;
-    static_assert(sizeof result <= sizeof m->data);
-    memcpy(&result, &m->data, sizeof result);
-    return result;
-}
-
 // Runs what curl can do now, and notes the transfer's end.
 static void transfer_step(struct netclient_transfer *t) {
     int running = 0;
@@ -424,7 +411,7 @@ static void transfer_step(struct netclient_transfer *t) {
     while ((msg = curl_multi_info_read(t->multi, &left)) != nullptr) {
         if (msg->msg == CURLMSG_DONE && msg->easy_handle == t->easy) {
             t->done = true;
-            t->result = done_result(msg);
+            t->result = msg->data.result;
         }
     }
 }

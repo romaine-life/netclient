@@ -1,4 +1,5 @@
-// mbedTLS's mutexes and condition variables, as ix/platform's (kb c-world-concurrency: threads,
+// mbedTLS's memory, from ix/base's allocator (src/outside_memory.c), and its mutexes and
+// condition variables, as ix/platform's (kb c-world-concurrency: threads,
 // mutexes and condition variables are platform's). mbedTLS 4's PSA crypto keeps global state, so
 // it is built with MBEDTLS_THREADING_C and MBEDTLS_THREADING_ALT (the world's list), on the
 // placeholder types of mbedTLS's own tests/include/alt-dummy/threading_alt.h: an int each. That int
@@ -11,14 +12,17 @@
 #include "netclient_internal.h"
 
 // mbedTLS's headers are read with the settings it is built with (the world's list): its threads
-// as tls_threads.c hands them over.
+// as tls_threads.c hands them over, and its memory set at run time (MBEDTLS_PLATFORM_MEMORY).
 #define MBEDTLS_THREADING_C
 #define MBEDTLS_THREADING_ALT
+#define MBEDTLS_PLATFORM_MEMORY
+#include <mbedtls/platform.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/threading.h>
 #include <mbedtls/x509.h>
 #undef MBEDTLS_THREADING_C
 #undef MBEDTLS_THREADING_ALT
+#undef MBEDTLS_PLATFORM_MEMORY
 
 #include <string.h>
 
@@ -117,7 +121,17 @@ static int tls_cond_wait(mbedtls_platform_condition_variable_t *c, mbedtls_platf
     return 0;
 }
 
-void netclient_tls_threads(void) {
+// mbedTLS's calloc and free, from the process's heap (src/outside_memory.c).
+static void *tls_calloc(size_t count, size_t size) {
+    return netclient_outside_grab_n(alloc_heap(), count, size, ALLOC_SITE);
+}
+
+static void tls_free(void *ptr) {
+    netclient_outside_drop(alloc_heap(), ptr, ALLOC_SITE);
+}
+
+void netclient_tls_start(void) {
+    (void)mbedtls_platform_set_calloc_free(tls_calloc, tls_free);
     mbedtls_threading_set_alt(tls_mutex_init, tls_mutex_free, tls_mutex_lock, tls_mutex_unlock, tls_cond_init, tls_cond_free,
                               tls_cond_signal, tls_cond_broadcast, tls_cond_wait);
 }

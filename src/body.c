@@ -227,6 +227,7 @@ STATUS static enum status body_inner(struct netclient_response *r, char *buf, si
     }
     if (!r->z_live) {
         memset(&r->z, 0, sizeof r->z);
+        netclient_zlib_memory(&r->z, r->a);
         if (inflateInit2(&r->z, 16 + MAX_WBITS) != Z_OK) {
             fault("zlib: inflateInit2 failed");
         }

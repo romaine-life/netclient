@@ -1,9 +1,15 @@
 // The pieces with no network: Go's durations, the backoff, the retry and give-up lines, a stall's
-// words, and the cancels (the Rust godur.rs, cancel.rs, body.rs and tests.rs unit tests).
+// words, and the cancels (the Rust godur.rs, cancel.rs, body.rs and tests.rs unit tests); and the
+// outside libraries' memory from base.
 #include "../src/netclient_internal.h"
 
 #include <ammon_test.h>
 #include <zlib.h>
+
+// mbedTLS's header read as it is built (the world's list): its calloc and free set at run time.
+#define MBEDTLS_PLATFORM_MEMORY
+#include <mbedtls/platform.h>
+#undef MBEDTLS_PLATFORM_MEMORY
 
 #include <stdio.h>
 
@@ -131,6 +137,7 @@ TEST(content_range_start) {
 static const char *inflate_says(const char *bytes, size_t n) {
     static char msg[64];
     z_stream z = {0};
+    netclient_zlib_memory(&z, alloc_heap());
     if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK) {
         return "inflateInit2 failed";
     }
@@ -212,4 +219,29 @@ TEST(sleep_ends_early_when_cancelled) {
     platform_thread_join(t);
     EXPECT_EQ(slept.why, netclient_ended_canceled);
     netclient_cancel_unref(c);
+}
+
+// curl's, mbedTLS's and zlib's memory comes from base's heap (src/outside_memory.c), so base's
+// test build counts it and its leak report names what the world forgot to free.
+TEST(outside_libraries_allocate_from_base) {
+    netclient_outside_start();
+    size_t before = alloc_live();
+    CURL *easy = curl_easy_init();
+    CHECK(easy != nullptr);
+    EXPECT(alloc_live() > before);
+    curl_easy_cleanup(easy);
+    EXPECT_EQ(alloc_live(), before);
+
+    void *tls = mbedtls_calloc(3, 40);
+    CHECK(tls != nullptr);
+    EXPECT_EQ(alloc_live(), before + 1);
+    mbedtls_free(tls);
+    EXPECT_EQ(alloc_live(), before);
+
+    z_stream z = {0};
+    netclient_zlib_memory(&z, alloc_heap());
+    CHECK(inflateInit2(&z, 16 + MAX_WBITS) == Z_OK);
+    EXPECT(alloc_live() > before);
+    inflateEnd(&z);
+    EXPECT_EQ(alloc_live(), before);
 }

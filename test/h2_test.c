@@ -384,6 +384,29 @@ static int on_frame(nghttp2_session *session, const nghttp2_frame *frame, void *
                                                                                            : NGHTTP2_ERR_CALLBACK_FAILURE;
 }
 
+// The server's nghttp2 sessions allocate from base's heap, as curl's do (src/outside_memory.c).
+static void *h2_malloc(size_t size, void *user) {
+    (void)user;
+    return netclient_outside_grab(alloc_heap(), size, false, ALLOC_SITE);
+}
+
+static void h2_free(void *ptr, void *user) {
+    (void)user;
+    netclient_outside_drop(alloc_heap(), ptr, ALLOC_SITE);
+}
+
+static void *h2_calloc(size_t count, size_t size, void *user) {
+    (void)user;
+    return netclient_outside_grab_n(alloc_heap(), count, size, ALLOC_SITE);
+}
+
+static void *h2_realloc(void *ptr, size_t size, void *user) {
+    (void)user;
+    return netclient_outside_resize(alloc_heap(), ptr, size, ALLOC_SITE);
+}
+
+static nghttp2_mem h2_mem = {nullptr, h2_malloc, h2_free, h2_calloc, h2_realloc};
+
 static void serve_h2(struct conn *c) {
     nghttp2_session_callbacks *callbacks;
     if (nghttp2_session_callbacks_new(&callbacks) != 0) {
@@ -394,7 +417,7 @@ static void serve_h2(struct conn *c) {
     nghttp2_session_callbacks_set_on_data_chunk_recv_callback(callbacks, on_data);
     nghttp2_session_callbacks_set_on_frame_recv_callback(callbacks, on_frame);
     nghttp2_session *session;
-    if (nghttp2_session_server_new(&session, callbacks, c) != 0) {
+    if (nghttp2_session_server_new3(&session, callbacks, c, nullptr, &h2_mem) != 0) {
         nghttp2_session_callbacks_del(callbacks);
         return;
     }
@@ -504,6 +527,7 @@ static struct server *server_start(const char *const *alpn) {
     struct server *srv = ALLOC_ZEROED(alloc_heap(), struct server, 1);
     platform_mutex_init(&srv->lock);
     srv->alpn = alpn;
+    netclient_outside_start(); // mbedTLS's memory from base before its first allocation
     tls_must("psa_crypto_init", (int)psa_crypto_init());
     mbedtls_x509_crt_init(&srv->cert);
     mbedtls_pk_init(&srv->key);

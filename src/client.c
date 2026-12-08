@@ -4,22 +4,8 @@
 #include "netclient_internal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-
-// curl and mbedTLS start once per process, before the first client.
-static void global_start(void) {
-    static struct platform_mutex lock = PLATFORM_MUTEX_INIT;
-    static bool started;
-    platform_mutex_lock(&lock);
-    if (!started) {
-        netclient_tls_threads();
-        if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-            fault("curl_global_init failed");
-        }
-        started = true;
-    }
-    platform_mutex_unlock(&lock);
-}
 
 void netclient_log(struct netclient_client *c, str line) {
     if (c->log != nullptr) {
@@ -61,7 +47,7 @@ static uint64_t client_default(uint64_t v, uint64_t otherwise) {
 
 struct netclient_client *netclient_client_timed(const struct netclient_options *o, struct netclient_clock *clock,
                                                 uint64_t (*jitter)(void *ctx, uint64_t pause_ms), void *jitter_ctx) {
-    global_start();
+    netclient_outside_start();
     struct netclient_options none = {0};
     if (o == nullptr) {
         o = &none;
@@ -107,12 +93,26 @@ void netclient_client_free(struct netclient_client *c) {
     ALLOC_DROP(c->a, c, 1);
 }
 
+#ifdef AMMON_TEST
+static struct netclient_client *shared_client;
+
+// A test build gives the shared client back at exit, before curl's own cleanup (registered
+// earlier, so run later) and base's leak report.
+static void shared_end(void) {
+    netclient_client_free(shared_client);
+}
+#endif
+
 struct netclient_client *netclient_shared(void) {
     static struct platform_mutex lock = PLATFORM_MUTEX_INIT;
     static struct netclient_client *shared;
     platform_mutex_lock(&lock);
     if (shared == nullptr) {
         shared = netclient_client_new(nullptr);
+#ifdef AMMON_TEST
+        shared_client = shared;
+        (void)atexit(shared_end); // NOLINT(cert-env32-c): a free at exit, nothing more
+#endif
     }
     platform_mutex_unlock(&lock);
     return shared;

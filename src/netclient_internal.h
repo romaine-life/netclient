@@ -9,6 +9,7 @@
 
 // curl is linked in (the world's list); its functions' dllimport on Windows lld resolves to them.
 #include <curl/curl.h>
+#include <zlib.h>
 
 #define NETCLIENT_S(s) (int)(s).len, (s).ptr
 
@@ -80,10 +81,26 @@ bool netclient_os_timeout(long code);
 // The syscall Go names: wsarecv, wsasend and connectex on Windows; read, write and connect elsewhere.
 extern const char netclient_read_op[], netclient_write_op[], netclient_connect_op[];
 
+// --- The outside libraries' memory (outside_memory.c) ---------------------------------------------
+
+// Once per process, before the first client: curl's and mbedTLS's memory from base's heap,
+// mbedTLS's threads as platform's, then curl's global state. A test that uses mbedTLS or curl
+// itself calls it first.
+void netclient_outside_start(void);
+// A library's malloc, realloc and free from a: each allocation carries its size in a header, as
+// base's drop needs it. nullptr when the size overflows; running out of memory ends the process.
+void *netclient_outside_grab(struct allocator *a, size_t size, bool zeroed, struct alloc_site site);
+void *netclient_outside_grab_n(struct allocator *a, size_t count, size_t size, struct alloc_site site); // zeroed
+void *netclient_outside_resize(struct allocator *a, void *ptr, size_t size, struct alloc_site site);
+void netclient_outside_drop(struct allocator *a, void *ptr, struct alloc_site site);
+// A zlib stream's memory from a, set before inflateInit2.
+void netclient_zlib_memory(z_stream *z, struct allocator *a);
+
 // --- TLS and sockets (os.c, tls_threads.c) --------------------------------------------------------
 
-// Once per process before curl: mbedTLS's mutexes and condition variables as platform's.
-void netclient_tls_threads(void);
+// Once per process before curl: mbedTLS's memory from base, and its mutexes and condition
+// variables as platform's.
+void netclient_tls_start(void);
 // How curl reaches the OS's trusted roots: on Windows a PEM bundle of the ROOT store (blob), on
 // Linux the distribution's bundle file (path). Made once per process. False with the reason in err.
 bool netclient_os_roots(struct curl_blob *blob, const char **path, struct error *err);

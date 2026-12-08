@@ -96,7 +96,11 @@ What a later port relies on:
   them in `uses`): libcurl 8.23.0 for HTTP/1.1 and HTTP/2, nghttp2 1.71.0 under it, mbedTLS
   4.1.2 for TLS, and zlib 1.3.2 to unpack a gzip answer. mbedTLS is built with
   `MBEDTLS_THREADING_ALT`: `src/tls_threads.c` hands it ix/platform's mutexes and condition
-  variables. On Windows the trusted roots are the ROOT store's certificates, handed to curl as one
+  variables. Their memory comes from ix/base's allocator (kb c-world-memory-model):
+  `src/outside_memory.c` hands curl (and nghttp2 under it), mbedTLS (built with
+  `MBEDTLS_PLATFORM_MEMORY`) and zlib's streams base's heap, each allocation behind a small header
+  holding its size, so a test build's leak report counts them too; `netclient_outside_start` wires
+  them once per process, before the first client. On Windows the trusted roots are the ROOT store's certificates, handed to curl as one
   PEM bundle; on Linux, the first of the distributions' bundles that Go's crypto/x509 looks for.
 - **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (kb c-world-platforms): the
   words an OS error code reads as, the certificates the OS trusts, and, on Windows, the socket
