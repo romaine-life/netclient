@@ -314,7 +314,7 @@ TEST(range_resume) {
     for (size_t i = 0; i < server_hits(srv); i++) {
         struct seen seen = server_seen(srv, i);
         str range = seen_header(&seen, "Range"), if_range = seen_header(&seen, "If-Range");
-        buf_format(&ranges, "%s%.*s|%.*s", i == 0 ? "" : ",", NC_S(range), NC_S(if_range));
+        buf_format(&ranges, "%s%.*s|%.*s", i == 0 ? "" : ",", NETCLIENT_S(range), NETCLIENT_S(if_range));
     }
     EXPECT_STR_EQ(buf_str(&ranges), STR("|,bytes=40-|\"v1\""));
     EXPECT_CONTAINS(buf_str(&log.lines), "resuming at byte 40 (1)");
@@ -423,7 +423,7 @@ static void other_host(void *ctx, size_t hit, const struct seen *req, struct con
     struct buf out;
     buf_init(&out, alloc_heap());
     str auth = seen_header(req, "Authorization");
-    buf_format(&out, "%.*s %.*s auth=%.*s", NC_S(buf_str(&req->method)), NC_S(buf_str(&req->target)), NC_S(auth));
+    buf_format(&out, "%.*s %.*s auth=%.*s", NETCLIENT_S(buf_str(&req->method)), NETCLIENT_S(buf_str(&req->target)), NETCLIENT_S(auth));
     server_answer(c, "200 OK", nullptr, 0, buf_str(&out));
     buf_drop(&out);
 }
@@ -436,7 +436,7 @@ static void redirecting(void *ctx, size_t hit, const struct seen *req, struct co
         struct buf out;
         buf_init(&out, alloc_heap());
         str auth = seen_header(req, "Authorization"), ref = seen_header(req, "Referer");
-        buf_format(&out, "%.*s auth=%.*s ref=%.*s", NC_S(buf_str(&req->method)), NC_S(auth), NC_S(ref));
+        buf_format(&out, "%.*s auth=%.*s ref=%.*s", NETCLIENT_S(buf_str(&req->method)), NETCLIENT_S(auth), NETCLIENT_S(ref));
         server_answer(c, "200 OK", nullptr, 0, buf_str(&out));
         buf_drop(&out);
     } else if (str_eq(target, STR("/away"))) {
@@ -543,7 +543,7 @@ static void maybe_gzip(void *ctx, size_t hit, const struct seen *req, struct con
     unsigned char packed[64] = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff, 1, (unsigned char)len, 0,
                                 (unsigned char)~len, 0xff};
     size_t n = 15;
-    memcpy(packed + n, text, len);
+    memcpy(&packed[n], text, len);
     n += len;
     uLong crc = crc32(crc32(0, nullptr, 0), (const Bytef *)text, (uInt)len);
     for (int i = 0; i < 4; i++) {
@@ -605,7 +605,7 @@ TEST(errors_read_as_gos) {
     EXPECT(!err.timeout);
     EXPECT(str_starts_with(netclient_error_detail(&err), STR("dial tcp ")));
     if (!str_starts_with(netclient_error_text(&err), buf_str(&want))) {
-        FAIL("got %.*s", NC_S(netclient_error_text(&err)));
+        FAIL("got %.*s", NETCLIENT_S(netclient_error_text(&err)));
     }
     buf_drop(&want);
     netclient_client_free(c);

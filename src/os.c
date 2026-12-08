@@ -24,7 +24,7 @@ static void os_put_wide(struct buf *out, const wchar_t *w, int units) {
         return;
     }
     buf_reserve(out, (size_t)n);
-    WideCharToMultiByte(CP_UTF8, 0, w, units, out->ptr + out->len, n, nullptr, nullptr);
+    WideCharToMultiByte(CP_UTF8, 0, w, units, &out->ptr[out->len], n, nullptr, nullptr);
     out->len += (size_t)n;
 }
 
@@ -91,7 +91,7 @@ bool netclient_os_roots(struct curl_blob *blob, const char **path, struct error 
             struct buf words;
             buf_init(&words, alloc_heap());
             netclient_os_reason(&words, (long)GetLastError());
-            error_set(err, "the ROOT store won't open: %.*s", NC_S(buf_str(&words)));
+            error_set(err, "the ROOT store won't open: %.*s", NETCLIENT_S(buf_str(&words)));
             buf_drop(&words);
             return false;
         }

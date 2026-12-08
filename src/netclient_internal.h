@@ -3,22 +3,17 @@
 #ifndef NETCLIENT_INTERNAL_H
 #define NETCLIENT_INTERNAL_H
 
-// mbedTLS's headers are read with the settings it is built with (outside.pin): its threads as
-// tls_threads.c hands them over.
-#define MBEDTLS_THREADING_C
-#define MBEDTLS_THREADING_ALT
-
 #include <platform/thread.h>
 
 #include "netclient.h"
 
-#define CURL_STATICLIB
+// curl is linked in (outside.pin); its functions' dllimport on Windows lld resolves to them.
 #include <curl/curl.h>
 
-#define NC_S(s) (int)(s).len, (s).ptr
+#define NETCLIENT_S(s) (int)(s).len, (s).ptr
 
 // An array grown to new_count: a first grab when it has none yet, as base's resize wants one.
-#define NC_GROW(a, ptr, old_count, new_count)                                                                    \
+#define NETCLIENT_GROW(a, ptr, old_count, new_count)                                                                    \
     ((ptr) == nullptr ? ALLOC((a), typeof(*(ptr)), (new_count)) : ALLOC_RESIZE((a), (ptr), (old_count), (new_count)))
 
 // --- Time ---------------------------------------------------------------------------------------

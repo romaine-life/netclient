@@ -146,7 +146,7 @@ static void server_answer(struct conn *c, const char *status, const struct netcl
     buf_init(&out, alloc_heap());
     buf_format(&out, "HTTP/1.1 %s\r\nContent-Length: %zu\r\n", status, body.len);
     for (size_t i = 0; i < count; i++) {
-        buf_format(&out, "%.*s: %.*s\r\n", NC_S(headers[i].name), NC_S(headers[i].value));
+        buf_format(&out, "%.*s: %.*s\r\n", NETCLIENT_S(headers[i].name), NETCLIENT_S(headers[i].value));
     }
     buf_put(&out, STR("\r\n"));
     buf_put(&out, body);
@@ -272,7 +272,7 @@ static void conn_serve(void *arg) {
         size_t hit = ++srv->hits;
         if (srv->seen_count == srv->seen_cap) {
             size_t cap = srv->seen_cap == 0 ? 8 : srv->seen_cap * 2;
-            srv->seen = NC_GROW(alloc_heap(), srv->seen, srv->seen_cap, cap);
+            srv->seen = NETCLIENT_GROW(alloc_heap(), srv->seen, srv->seen_cap, cap);
             srv->seen_cap = cap;
         }
         srv->seen[srv->seen_count++] = req;
@@ -303,7 +303,7 @@ static void server_accept(void *arg) {
         srv->conns++;
         if (srv->live_count == srv->live_cap) {
             size_t cap = srv->live_cap == 0 ? 8 : srv->live_cap * 2;
-            srv->live = NC_GROW(alloc_heap(), srv->live, srv->live_cap, cap);
+            srv->live = NETCLIENT_GROW(alloc_heap(), srv->live, srv->live_cap, cap);
             srv->live_cap = cap;
         }
         srv->live[srv->live_count++] = c;

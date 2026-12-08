@@ -108,7 +108,7 @@ static void rounded(struct buf *out, uint64_t ms) {
 }
 
 void netclient_retry_line(struct buf *out, str host, str why, uint32_t attempt, uint64_t pause_ms) {
-    buf_format(out, "slow link to %.*s: %.*s, retrying (%u) in ", NC_S(host), NC_S(why), attempt);
+    buf_format(out, "slow link to %.*s: %.*s, retrying (%u) in ", NETCLIENT_S(host), NETCLIENT_S(why), attempt);
     rounded(out, pause_ms);
 }
 

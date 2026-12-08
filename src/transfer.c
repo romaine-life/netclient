@@ -1,3 +1,4 @@
+// house: counter
 // One attempt of a request (the Rust's conn.rs): connecting within the dial limit (TLS included,
 // as Go bounds its handshake by it too), waiting for the headers within the header limit, and the
 // body as it arrives. Each attempt is a curl transfer driven on the calling thread by a multi
@@ -10,8 +11,14 @@
 // set an encoding or a range, and none of curl's own Accept, Expect or form Content-Type.
 #include "netclient_internal.h"
 
+// mbedTLS's headers are read with the settings it is built with (outside.pin): its threads as
+// tls_threads.c hands them over.
+#define MBEDTLS_THREADING_C
+#define MBEDTLS_THREADING_ALT
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509.h>
+#undef MBEDTLS_THREADING_C
+#undef MBEDTLS_THREADING_ALT
 
 #include <limits.h>
 #include <stdio.h>
@@ -101,7 +108,7 @@ static const char *standard_reason(uint16_t code) {
 
 void netclient_status_line(struct buf *out, uint16_t status, str reason) {
     if (reason.len > 0) {
-        buf_format(out, "%u %.*s", (unsigned)status, NC_S(reason));
+        buf_format(out, "%u %.*s", (unsigned)status, NETCLIENT_S(reason));
     } else {
         buf_format(out, "%u %s", (unsigned)status, standard_reason(status));
     }
@@ -121,7 +128,7 @@ bool netclient_heads_get(const struct netclient_heads *h, str name, str *value) 
 static void heads_add(struct netclient_heads *h, str name, str value) {
     if (h->len == h->cap) {
         size_t cap = h->cap == 0 ? 16 : h->cap * 2;
-        h->items = NC_GROW(h->text.a, h->items, h->cap, cap);
+        h->items = NETCLIENT_GROW(h->text.a, h->items, h->cap, cap);
         h->cap = cap;
     }
     size_t at = h->text.len;
@@ -260,7 +267,7 @@ static void verify_words(struct buf *out, long flags, str host) {
         buf_put(out, STR("x509: certificate has expired or is not yet valid"));
 #endif
     } else if ((flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0) {
-        buf_format(out, "x509: certificate is not valid for %.*s", NC_S(host));
+        buf_format(out, "x509: certificate is not valid for %.*s", NETCLIENT_S(host));
     } else {
         buf_format(out, "x509: certificate refused (mbedTLS flags 0x%lx)", flags);
     }
@@ -288,20 +295,20 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
     bool peer_known = peer_ip != nullptr && peer_ip[0] != '\0';
     // curl's codes are many and outside ours: the ones Go has words for, then curl's own.
     if (code == CURLE_COULDNT_RESOLVE_HOST) {
-        netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: no such host", NC_S(buf_str(&host)));
+        netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: no such host", NETCLIENT_S(buf_str(&host)));
     } else if (code == CURLE_COULDNT_CONNECT) {
         dialed(&ends, t->url, peer_ip, peer_port, buf_str(&host));
         netclient_os_reason(&words, os);
-        netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: %s: %.*s", NC_S(buf_str(&ends)), netclient_connect_op,
-                        NC_S(buf_str(&words)));
+        netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: %s: %.*s", NETCLIENT_S(buf_str(&ends)), netclient_connect_op,
+                        NETCLIENT_S(buf_str(&words)));
         netclient_fault_timeout(err, netclient_os_timeout(os));
     } else if (code == CURLE_OPERATION_TIMEDOUT) {
         if (!peer_known) {
-            netclient_fault(err, netclient_fault_dial, "dial tcp: lookup %.*s: i/o timeout", NC_S(buf_str(&host)));
+            netclient_fault(err, netclient_fault_dial, "dial tcp: lookup %.*s: i/o timeout", NETCLIENT_S(buf_str(&host)));
             netclient_fault_timeout(err, true);
         } else if (connect == 0) {
             dialed(&ends, t->url, peer_ip, peer_port, buf_str(&host));
-            netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: i/o timeout", NC_S(buf_str(&ends)));
+            netclient_fault(err, netclient_fault_dial, "dial tcp %.*s: i/o timeout", NETCLIENT_S(buf_str(&ends)));
             netclient_fault_timeout(err, true);
         } else {
             netclient_fault(err, netclient_fault_tls_timeout, "net/http: TLS handshake timeout");
@@ -310,7 +317,7 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
         long flags = 0;
         (void)curl_easy_getinfo(t->easy, CURLINFO_SSL_VERIFYRESULT, &flags);
         verify_words(&words, flags, buf_str(&host));
-        netclient_fault(err, netclient_fault_tls, "tls: failed to verify certificate: %.*s", NC_S(buf_str(&words)));
+        netclient_fault(err, netclient_fault_tls, "tls: failed to verify certificate: %.*s", NETCLIENT_S(buf_str(&words)));
     } else if (code == CURLE_SSL_CONNECT_ERROR) {
         netclient_fault(err, netclient_fault_tls, "tls: %s", said);
     } else if (code == CURLE_SSL_CACERT_BADFILE) {
@@ -329,8 +336,8 @@ static void transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_
         }
         netclient_os_reason(&words, os);
         netclient_fault(err, netclient_fault_io, "%s tcp%.*s: %s: %.*s", code == CURLE_SEND_ERROR ? "write" : "read",
-                        NC_S(buf_str(&ends)), code == CURLE_SEND_ERROR ? netclient_write_op : netclient_read_op,
-                        NC_S(buf_str(&words)));
+                        NETCLIENT_S(buf_str(&ends)), code == CURLE_SEND_ERROR ? netclient_write_op : netclient_read_op,
+                        NETCLIENT_S(buf_str(&words)));
         netclient_fault_timeout(err, netclient_os_timeout(os));
     } else if (code == CURLE_WEIRD_SERVER_REPLY || code == CURLE_UNSUPPORTED_PROTOCOL) {
         netclient_fault(err, netclient_fault_other, "net/http: malformed HTTP response: %s", said);
@@ -392,7 +399,7 @@ static struct curl_slist *list_add(struct curl_slist *list, struct allocator *a,
     struct buf line;
     buf_init(&line, a);
     // "Name;" sends a header with an empty value; "Name:" would take curl's own away.
-    buf_format(&line, value.len == 0 ? "%.*s;" : "%.*s: %.*s", NC_S(name), NC_S(value));
+    buf_format(&line, value.len == 0 ? "%.*s;" : "%.*s: %.*s", NETCLIENT_S(name), NETCLIENT_S(value));
     buf_put_byte(&line, '\0');
     struct curl_slist *next = curl_slist_append(list, line.ptr);
     buf_drop(&line);
@@ -547,6 +554,19 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     return status_ok;
 }
 
+// The result a finished transfer's message carries: curl's CURLMsg is a tagged union (msg the tag,
+// data the union) with no accessor of its own, so this is it: it checks the tag, then reads the
+// union's bytes as the member the tag names.
+static CURLcode done_result(const CURLMsg *m) {
+    if (m->msg != CURLMSG_DONE) {
+        fault("netclient: a curl message that isn't a transfer's end read as one");
+    }
+    CURLcode result;
+    static_assert(sizeof result <= sizeof m->data);
+    memcpy(&result, &m->data, sizeof result);
+    return result;
+}
+
 // Runs what curl can do now, and notes the transfer's end.
 static void transfer_step(struct netclient_transfer *t) {
     int running = 0;
@@ -556,7 +576,7 @@ static void transfer_step(struct netclient_transfer *t) {
     while ((msg = curl_multi_info_read(t->multi, &left)) != nullptr) {
         if (msg->msg == CURLMSG_DONE && msg->easy_handle == t->easy) {
             t->done = true;
-            t->result = msg->data.result;
+            t->result = done_result(msg);
         }
     }
 }
@@ -585,7 +605,7 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
     platform_mutex_lock(&c->faults_lock);
     if (c->dial_fault_count > 0) {
         *err = c->dial_faults[0];
-        memmove(c->dial_faults, c->dial_faults + 1, (c->dial_fault_count - 1) * sizeof c->dial_faults[0]);
+        memmove(c->dial_faults, &c->dial_faults[1], (c->dial_fault_count - 1) * sizeof c->dial_faults[0]);
         c->dial_fault_count--;
         platform_mutex_unlock(&c->faults_lock);
         return status_failed;
@@ -673,7 +693,7 @@ STATUS enum status netclient_transfer_read(struct netclient_transfer *t, char *b
         if (t->pending_at < t->pending.len) {
             size_t n = t->pending.len - t->pending_at;
             n = n < cap ? n : cap;
-            memcpy(buf, t->pending.ptr + t->pending_at, n);
+            memcpy(buf, &t->pending.ptr[t->pending_at], n);
             t->pending_at += n;
             *got = n;
             return status_ok;

@@ -1,3 +1,4 @@
+// house: counter
 // An answer and its body (the Rust's body.rs and lib.rs's respond): bounded by the idle limit, so it
 // fails only once that passes with no bytes arriving, unpacked when it is gzip the client asked
 // for, and resumed with a Range request when it breaks, if the server answers with ranges.
@@ -109,7 +110,7 @@ struct netclient_response *netclient_respond(struct netclient_call *call, struct
         }
         if (r->heads.len == r->heads.cap) {
             size_t cap = r->heads.cap == 0 ? 16 : r->heads.cap * 2;
-            r->heads.items = NC_GROW(a, r->heads.items, r->heads.cap, cap);
+            r->heads.items = NETCLIENT_GROW(a, r->heads.items, r->heads.cap, cap);
             r->heads.cap = cap;
         }
         size_t at = r->heads.text.len;
@@ -231,7 +232,8 @@ STATUS static enum status body_inner(struct netclient_response *r, char *buf, si
         r->z_live = true;
     }
     r->z.next_out = (Bytef *)buf;
-    r->z.avail_out = (uInt)(cap > UINT32_MAX ? UINT32_MAX : cap);
+    uInt room = (uInt)(cap > UINT32_MAX ? UINT32_MAX : cap);
+    r->z.avail_out = room;
     for (;;) {
         if (r->z.avail_in == 0 && !r->raw_end) {
             size_t n = 0;
@@ -245,7 +247,7 @@ STATUS static enum status body_inner(struct netclient_response *r, char *buf, si
             r->z.avail_in = (uInt)n;
         }
         int z = inflate(&r->z, Z_NO_FLUSH);
-        size_t made = (size_t)((char *)r->z.next_out - buf);
+        size_t made = (size_t)(room - r->z.avail_out);
         if (z == Z_STREAM_END) {
             r->z_end = true;
             *got = made;
@@ -307,7 +309,7 @@ static bool body_resume(struct netclient_response *r, struct netclient_error *er
         }
         struct buf line;
         buf_init(&line, r->a);
-        buf_format(&line, "slow link to %.*s: ", NC_S(buf_str(&call->host)));
+        buf_format(&line, "slow link to %.*s: ", NETCLIENT_S(buf_str(&call->host)));
         netclient_fault_short(&line, &last);
         buf_format(&line, ", resuming at byte %llu (%u) in ", (unsigned long long)r->n, call->backoff.attempt);
         netclient_godur(&line, netclient_godur_round(pause * 1'000'000));
@@ -355,7 +357,7 @@ static bool body_resume(struct netclient_response *r, struct netclient_error *er
                 struct buf status;
                 buf_init(&status, r->a);
                 netclient_status_line(&status, next->status, buf_str(&next->reason));
-                netclient_fault(&last, netclient_fault_other, "%.*s", NC_S(buf_str(&status)));
+                netclient_fault(&last, netclient_fault_other, "%.*s", NETCLIENT_S(buf_str(&status)));
                 buf_drop(&status);
             }
             netclient_transfer_free(next);
@@ -409,7 +411,7 @@ STATUS enum status netclient_response_read_all(struct netclient_response *r, str
     for (;;) {
         buf_reserve(out, 32 * 1024);
         size_t got = 0;
-        if (netclient_response_read(r, out->ptr + out->len, out->cap - out->len, &got, err) != status_ok) {
+        if (netclient_response_read(r, &out->ptr[out->len], out->cap - out->len, &got, err) != status_ok) {
             return status_failed;
         }
         if (got == 0) {

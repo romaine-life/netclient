@@ -8,11 +8,17 @@
 
 #include <ammon_test.h>
 
+// mbedTLS's headers are read with the settings it is built with (outside.pin): its threads as
+// tls_threads.c hands them over.
+#define MBEDTLS_THREADING_C
+#define MBEDTLS_THREADING_ALT
 #include <mbedtls/pk.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
-#include <nghttp2/nghttp2.h>
 #include <psa/crypto.h>
+#undef MBEDTLS_THREADING_C
+#undef MBEDTLS_THREADING_ALT
+#include <nghttp2/nghttp2.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -171,16 +177,15 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
 }
 
 static bool tls_write(struct conn *c, const unsigned char *p, size_t n) {
-    while (n > 0) {
-        int w = mbedtls_ssl_write(&c->ssl, p, n);
+    for (size_t at = 0; at < n;) {
+        int w = mbedtls_ssl_write(&c->ssl, &p[at], n - at);
         if (w == MBEDTLS_ERR_SSL_WANT_WRITE || w == MBEDTLS_ERR_SSL_WANT_READ) {
             continue;
         }
         if (w <= 0) {
             return false;
         }
-        p += w;
-        n -= (size_t)w;
+        at += (size_t)w;
     }
     return true;
 }
@@ -266,7 +271,7 @@ static void serve_http1(struct conn *c) {
         }
         struct buf answer;
         buf_init(&answer, alloc_heap());
-        buf_format(&answer, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%.*s", s.method.len, NC_S(buf_str(&s.method)));
+        buf_format(&answer, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%.*s", s.method.len, NETCLIENT_S(buf_str(&s.method)));
         keep(c->server, &s);
         bool sent = tls_write(c, (const unsigned char *)answer.ptr, answer.len);
         buf_drop(&answer);
@@ -566,7 +571,7 @@ static void server_stop(struct server *srv) {
 static bool said_ok(enum status s, const struct netclient_error *err) {
     if (s != status_ok) {
         str text = netclient_error_text(err);
-        fprintf(stderr, "  error: %.*s\n", NC_S(text));
+        fprintf(stderr, "  error: %.*s\n", NETCLIENT_S(text));
     }
     return s == status_ok;
 }

@@ -1,3 +1,4 @@
+// house: counter
 // The client (the Rust's lib.rs): sending a request, retrying what is safe to retry, and following
 // redirects as Go's client does.
 #include "netclient_internal.h"
@@ -25,7 +26,7 @@ void netclient_log(struct netclient_client *c, str line) {
         c->log(c->log_ctx, line);
         return;
     }
-    fprintf(stderr, "%.*s\n", NC_S(line));
+    fprintf(stderr, "%.*s\n", NETCLIENT_S(line));
 }
 
 static void share_lock(CURL *handle, curl_lock_data data, curl_lock_access access, void *userptr) {
@@ -129,7 +130,7 @@ void netclient_push_dial_fault(struct netclient_client *c, const struct netclien
     platform_mutex_lock(&c->faults_lock);
     if (c->dial_fault_count == c->dial_fault_cap) {
         size_t cap = c->dial_fault_cap == 0 ? 4 : c->dial_fault_cap * 2;
-        c->dial_faults = NC_GROW(c->a, c->dial_faults, c->dial_fault_cap, cap);
+        c->dial_faults = NETCLIENT_GROW(c->a, c->dial_faults, c->dial_fault_cap, cap);
         c->dial_fault_cap = cap;
     }
     c->dial_faults[c->dial_fault_count++] = *fault;
@@ -249,7 +250,7 @@ STATUS static enum status round_trip(struct netclient_client *c, struct netclien
                 // A status is the server's answer: the caller reads it as it would have.
                 struct buf line;
                 buf_init(&line, c->a);
-                buf_format(&line, "slow link to %.*s: %.*s, giving up after ", NC_S(buf_str(&call->host)), NC_S(buf_str(&why)));
+                buf_format(&line, "slow link to %.*s: %.*s, giving up after ", NETCLIENT_S(buf_str(&call->host)), NETCLIENT_S(buf_str(&why)));
                 netclient_godur(&line, netclient_godur_round(gave_up.ms * 1'000'000));
                 netclient_log(c, buf_str(&line));
                 buf_drop(&line);
@@ -350,7 +351,7 @@ static bool invalid_header(const struct netclient_request *req, struct netclient
         canonical_key(&key, name);
         netclient_quote(&quoted, buf_str(&key));
         netclient_fault(err, netclient_fault_other, "net/http: invalid header field %s %.*s", bad_name ? "name" : "value for",
-                        NC_S(buf_str(&quoted)));
+                        NETCLIENT_S(buf_str(&quoted)));
         buf_drop(&key);
         buf_drop(&quoted);
         return true;
@@ -467,7 +468,7 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
         struct buf quoted;
         buf_init(&quoted, a);
         netclient_quote(&quoted, req->url);
-        netclient_fault(err, netclient_fault_other, "parse %.*s: %s", NC_S(buf_str(&quoted)), curl_url_strerror(parsed));
+        netclient_fault(err, netclient_fault_other, "parse %.*s: %s", NETCLIENT_S(buf_str(&quoted)), curl_url_strerror(parsed));
         buf_drop(&quoted);
         goto fail;
     }
@@ -491,7 +492,7 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
             struct buf quoted;
             buf_init(&quoted, a);
             netclient_quote(&quoted, buf_str(&scratch));
-            netclient_fault(err, netclient_fault_other, "unsupported protocol scheme %.*s", NC_S(buf_str(&quoted)));
+            netclient_fault(err, netclient_fault_other, "unsupported protocol scheme %.*s", NETCLIENT_S(buf_str(&quoted)));
             buf_drop(&quoted);
             buf_drop(&method);
             goto fail;
@@ -550,7 +551,7 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
             struct buf quoted;
             buf_init(&quoted, a);
             netclient_quote(&quoted, buf_str(&where));
-            netclient_fault(err, netclient_fault_other, "failed to parse Location header %.*s: %s", NC_S(buf_str(&quoted)),
+            netclient_fault(err, netclient_fault_other, "failed to parse Location header %.*s: %s", NETCLIENT_S(buf_str(&quoted)),
                             curl_url_strerror(joined));
             buf_drop(&quoted);
             curl_url_cleanup(next);

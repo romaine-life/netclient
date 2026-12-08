@@ -7,7 +7,13 @@
 // generator), so the tables are small and fixed.
 #include "netclient_internal.h"
 
+// mbedTLS's headers are read with the settings it is built with (outside.pin): its threads as
+// tls_threads.c hands them over.
+#define MBEDTLS_THREADING_C
+#define MBEDTLS_THREADING_ALT
 #include <mbedtls/threading.h>
+#undef MBEDTLS_THREADING_C
+#undef MBEDTLS_THREADING_ALT
 
 constexpr size_t tls_slots = 256;
 

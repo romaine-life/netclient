@@ -81,7 +81,7 @@ void netclient_fault_timeout(struct netclient_error *e, bool timeout) {
 
 void netclient_set_ended(struct netclient_error *e, enum netclient_ended why) {
     str words = netclient_ended_text(why);
-    netclient_fault(e, netclient_fault_ended, "%.*s", NC_S(words));
+    netclient_fault(e, netclient_fault_ended, "%.*s", NETCLIENT_S(words));
     e->ended = why;
     // Go checks the caller's context before it asks: nothing retries past it.
     e->transient = false;
@@ -92,9 +92,9 @@ void netclient_set_stall(struct netclient_error *e, str host, uint64_t idle_ms) 
     struct buf d;
     buf_init(&d, alloc_heap());
     netclient_duration(&d, idle_ms);
-    netclient_fault(e, netclient_fault_stall, "no data from %.*s for %.*s", NC_S(host), NC_S(buf_str(&d)));
+    netclient_fault(e, netclient_fault_stall, "no data from %.*s for %.*s", NETCLIENT_S(host), NETCLIENT_S(buf_str(&d)));
     buf_drop(&d);
-    snprintf(e->host, sizeof e->host, "%.*s", NC_S(host));
+    snprintf(e->host, sizeof e->host, "%.*s", NETCLIENT_S(host));
     e->ms = idle_ms;
 }
 
@@ -102,11 +102,11 @@ static void gave_up_words(struct netclient_error *e, str host, uint64_t tried_ms
     struct buf d;
     buf_init(&d, alloc_heap());
     netclient_godur(&d, netclient_godur_round(tried_ms * 1'000'000));
-    error_set(&e->text, "gave up on %.*s after %.*s of retrying a slow or failing link: ", NC_S(host), NC_S(buf_str(&d)));
+    error_set(&e->text, "gave up on %.*s after %.*s of retrying a slow or failing link: ", NETCLIENT_S(host), NETCLIENT_S(buf_str(&d)));
     buf_drop(&d);
     e->last_at = strlen(e->text.text);
-    snprintf(e->text.text + e->last_at, sizeof e->text.text - e->last_at, "%.*s", NC_S(last));
-    snprintf(e->host, sizeof e->host, "%.*s", NC_S(host));
+    snprintf(&e->text.text[e->last_at], sizeof e->text.text - e->last_at, "%.*s", NETCLIENT_S(last));
+    snprintf(e->host, sizeof e->host, "%.*s", NETCLIENT_S(host));
     e->ms = tried_ms;
     e->fault = netclient_fault_gave_up;
 }
@@ -123,7 +123,7 @@ void netclient_set_gave_up(struct netclient_error *e, str host, uint64_t tried_m
 void netclient_gave_up(struct netclient_error *e, str host, uint64_t tried_ms, str last) {
     // The words are copied first: last may be e's own.
     char copy[sizeof e->text.text];
-    snprintf(copy, sizeof copy, "%.*s", NC_S(last));
+    snprintf(copy, sizeof copy, "%.*s", NETCLIENT_S(last));
     memset(e, 0, sizeof *e);
     gave_up_words(e, host, tried_ms, str_from(copy));
     e->last_fault = netclient_fault_other;
@@ -132,14 +132,14 @@ void netclient_gave_up(struct netclient_error *e, str host, uint64_t tried_ms, s
 
 void netclient_fault_call(struct netclient_error *e, str op, str url) {
     char detail[sizeof e->text.text];
-    snprintf(detail, sizeof detail, "%s", e->text.text + e->detail_at);
+    snprintf(detail, sizeof detail, "%s", &e->text.text[e->detail_at]);
     struct buf quoted;
     buf_init(&quoted, alloc_heap());
     netclient_quote(&quoted, url);
-    error_set(&e->text, "%.*s %.*s: ", NC_S(op), NC_S(buf_str(&quoted)));
+    error_set(&e->text, "%.*s %.*s: ", NETCLIENT_S(op), NETCLIENT_S(buf_str(&quoted)));
     buf_drop(&quoted);
     size_t at = strlen(e->text.text);
-    snprintf(e->text.text + at, sizeof e->text.text - at, "%s", detail);
+    snprintf(&e->text.text[at], sizeof e->text.text - at, "%s", detail);
     if (e->fault == netclient_fault_gave_up) {
         e->last_at = e->last_at - e->detail_at + at;
     }
