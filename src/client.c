@@ -265,7 +265,7 @@ STATUS static enum status round_trip(struct netclient_client *c, struct netclien
         }
         if (!failed) {
             // Drained past the watch, so a gateway's error page doesn't count as progress.
-            netclient_drain_raw(call, answer, 64 * 1'024);
+            netclient_drain_raw(call, answer, 65'536);
         }
         struct buf line;
         buf_init(&line, c->a);

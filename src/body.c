@@ -8,29 +8,29 @@
 #include <string.h>
 #include <zlib.h>
 
+// Its fields widest first, so it packs without padding.
 struct netclient_response {
     struct allocator *a;
-    uint16_t status;
-    struct buf status_line;
-    struct netclient_heads heads;
-    bool has_length;
-    uint64_t length;
-    bool uncompressed;
-    struct buf url;
+    uint64_t length; // when has_length
     // The body: the stream it reads now, and the request's retry state it resumes with (none for
     // an answer with no body).
     struct netclient_call *call;
     struct netclient_transfer *t;
     uint64_t deadline; // the idle watch, on the client's clock; 0 once stopped
-    bool done;
     uint64_t n;
-    bool pending_set;
-    struct netclient_error pending;
-    bool resumable;
+    struct buf status_line;
+    struct buf url;
     struct buf validator, etag;
-    // gzip, unpacked as it is read.
+    struct netclient_heads heads;
+    z_stream z; // gzip, unpacked as it is read
+    struct netclient_error pending; // when pending_set
+    uint16_t status;
+    bool has_length;
+    bool uncompressed;
+    bool done;
+    bool pending_set;
+    bool resumable;
     bool gzip;
-    z_stream z;
     bool z_live, z_end, raw_end;
     char zin[16 * 1024];
 };
@@ -410,7 +410,7 @@ STATUS enum status netclient_response_read(struct netclient_response *r, char *b
 
 STATUS enum status netclient_response_read_all(struct netclient_response *r, struct buf *out, struct netclient_error *err) {
     for (;;) {
-        buf_reserve(out, 32 * 1024);
+        buf_reserve(out, 32'768);
         size_t got = 0;
         if (netclient_response_read(r, &out->ptr[out->len], netclient_minus(out->cap, out->len), &got, err) != status_ok) {
             return status_failed;

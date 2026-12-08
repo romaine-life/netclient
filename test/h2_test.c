@@ -96,8 +96,8 @@ static void seen_header(struct seen *s, str name, str value) {
     }
 }
 
-constexpr size_t MAX_SEEN = 16;
-constexpr size_t MAX_CONNS = 8;
+static constexpr size_t MAX_SEEN = 16;
+static constexpr size_t MAX_CONNS = 8;
 
 // One test's server: it answers each request with its method, and keeps what it saw and how many
 // connections it took.
@@ -237,8 +237,8 @@ static void serve_http1(struct conn *c) {
         str rest = sp < l.len ? str_slice(l, sp + 1, l.len - sp - 1) : STR("");
         str target = str_slice(rest, 0, str_find(rest, STR(" ")));
         buf_put(&s.path, str_slice(target, 0, str_find(target, STR("?"))));
-        bool ok = true;
-        while ((ok = tls_line(c, &line)) && line.len > 0) {
+        bool ok = tls_line(c, &line);
+        while (ok && line.len > 0) {
             str h = buf_str(&line);
             size_t colon = str_find(h, STR(":"));
             struct buf name;
@@ -253,6 +253,7 @@ static void serve_http1(struct conn *c) {
             }
             seen_header(&s, buf_str(&name), value);
             buf_drop(&name);
+            ok = tls_line(c, &line);
         }
         size_t length = 0;
         for (size_t i = 0; i < s.length.len && s.length.ptr[i] >= '0' && s.length.ptr[i] <= '9'; i++) {
@@ -488,6 +489,12 @@ static void accept_loop(void *arg) {
     }
 }
 
+static void tls_must(const char *what, int r) {
+    if (r != 0) {
+        fault("h2 server: %s failed (%d)", what, r);
+    }
+}
+
 // A server offering alpn (nullptr ended), the client's trusted root set to its certificate.
 static struct server *server_start(const char *const *alpn) {
 #ifdef _WIN32
@@ -497,29 +504,19 @@ static struct server *server_start(const char *const *alpn) {
     struct server *srv = ALLOC_ZEROED(alloc_heap(), struct server, 1);
     platform_mutex_init(&srv->lock);
     srv->alpn = alpn;
-    int r = (int)psa_crypto_init();
-    if (r != 0) {
-        fault("h2 server: %s failed (%d)", "psa_crypto_init", r);
-    }
+    tls_must("psa_crypto_init", (int)psa_crypto_init());
     mbedtls_x509_crt_init(&srv->cert);
     mbedtls_pk_init(&srv->key);
     mbedtls_ssl_config_init(&srv->config);
-    if ((r = mbedtls_x509_crt_parse(&srv->cert, (const unsigned char *)cert_pem, sizeof cert_pem)) != 0) {
-        fault("h2 server: %s failed (%d)", "mbedtls_x509_crt_parse", r);
-    }
-    if ((r = mbedtls_pk_parse_key(&srv->key, (const unsigned char *)key_pem, sizeof key_pem, nullptr, 0)) != 0) {
-        fault("h2 server: %s failed (%d)", "mbedtls_pk_parse_key", r);
-    }
-    if ((r = mbedtls_ssl_config_defaults(&srv->config, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                         MBEDTLS_SSL_PRESET_DEFAULT)) != 0) {
-        fault("h2 server: %s failed (%d)", "mbedtls_ssl_config_defaults", r);
-    }
-    if ((r = mbedtls_ssl_conf_own_cert(&srv->config, &srv->cert, &srv->key)) != 0) {
-        fault("h2 server: %s failed (%d)", "mbedtls_ssl_conf_own_cert", r);
-    }
-    if ((r = mbedtls_ssl_conf_alpn_protocols(&srv->config, alpn)) != 0) {
-        fault("h2 server: %s failed (%d)", "mbedtls_ssl_conf_alpn_protocols", r);
-    }
+    tls_must("mbedtls_x509_crt_parse",
+             mbedtls_x509_crt_parse(&srv->cert, (const unsigned char *)cert_pem, sizeof cert_pem));
+    tls_must("mbedtls_pk_parse_key",
+             mbedtls_pk_parse_key(&srv->key, (const unsigned char *)key_pem, sizeof key_pem, nullptr, 0));
+    tls_must("mbedtls_ssl_config_defaults",
+             mbedtls_ssl_config_defaults(&srv->config, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                         MBEDTLS_SSL_PRESET_DEFAULT));
+    tls_must("mbedtls_ssl_conf_own_cert", mbedtls_ssl_conf_own_cert(&srv->config, &srv->cert, &srv->key));
+    tls_must("mbedtls_ssl_conf_alpn_protocols", mbedtls_ssl_conf_alpn_protocols(&srv->config, alpn));
     netclient_test_roots((str){cert_pem, sizeof cert_pem - 1});
 
     srv->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

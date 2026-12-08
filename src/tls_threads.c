@@ -22,7 +22,7 @@
 
 #include <string.h>
 
-constexpr size_t tls_slots = 256;
+static constexpr size_t tls_slots = 256;
 
 static struct platform_mutex tls_table_lock = PLATFORM_MUTEX_INIT;
 static struct platform_mutex tls_mutexes[tls_slots];

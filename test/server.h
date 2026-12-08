@@ -240,8 +240,8 @@ static void conn_serve(void *arg) {
         str rest = sp < l.len ? str_slice(l, sp + 1, l.len - sp - 1) : STR("");
         buf_put(&req.target, str_slice(rest, 0, str_find(rest, STR(" "))));
         size_t length = 0;
-        bool ok = true;
-        while ((ok = conn_line(c, &line)) && line.len > 0) {
+        bool ok = conn_line(c, &line);
+        while (ok && line.len > 0) {
             str h = buf_str(&line);
             size_t colon = str_find(h, STR(":"));
             str name = server_trim(str_slice(h, 0, colon));
@@ -253,6 +253,7 @@ static void conn_serve(void *arg) {
                     length = length * 10 + (size_t)(value.ptr[k] - '0');
                 }
             }
+            ok = conn_line(c, &line);
         }
         for (size_t i = 0; ok && i < length; i++) {
             int b = conn_byte(c);
