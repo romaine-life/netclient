@@ -1,0 +1,3 @@
+# What ix/netclient builds against (pipeline-templates suites/c/uses.mjs).
+ix/base
+ix/platform

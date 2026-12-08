@@ -1,0 +1,269 @@
+// netclient: the HTTP client every home tool uses for calls that leave the machine, built for slow,
+// lossy links (hotel Wi-Fi: a quarter-second round trip and a third of packets lost, the tunnel
+// home still working), where a fixed total timeout fails a transfer that was still moving and an
+// agent reads "the network is down". The C of ix/netclient's Rust, on libcurl (HTTP/1.1, and
+// HTTP/2 by ALPN through nghttp2), mbedTLS and zlib (outside.pin).
+//
+// - No total-duration cap. Connecting (dial and TLS) is bounded by dial_ms, the wait for response
+//   headers by headers_ms, and a body by idle_ms: a body fails only after idle_ms passes with no
+//   bytes arriving, so a slow transfer that keeps moving never fails.
+// - Transient failures are retried with a doubling, jittered pause up to max_pause_ms: failures to
+//   connect, timeouts, resets, a stalled body, and 502/503/504. It gives up once give_up_ms has
+//   passed without progress, naming the host and how long it tried.
+// - A request is retried only when sending it again is safe: GET, HEAD, OPTIONS, TRACE, PUT and
+//   DELETE, or one marked netclient_replay_idempotent. Any request, a POST included, is retried
+//   when it failed before a connection was made, since nothing of it was sent. One marked
+//   netclient_replay_never is retried only then.
+// - A GET whose body breaks part-way resumes with a Range request when the server answers with
+//   ranges (Accept-Ranges: bytes), instead of starting again.
+// - Each retry writes one line, to stderr or the log a background tool gives it: "slow link to
+//   <host>: <error>, retrying (n) in <pause>", so a reader sees slow, not down.
+// - A request given a cancel ends where it is once that ends, from any thread, as a Go request ends
+//   with its context; its idle_ms sets its body's idle limit in place of the client's, for a stream
+//   that may be quiet.
+//
+// As Go's http.Client does, it follows up to 10 redirects (or none, netclient_redirects_never),
+// asks for gzip and unpacks it, and keeps connections open between calls to the same host. Calls
+// block the calling thread, and any thread may call. Failures read as Go's do: `Get "<url>":
+// <reason>`.
+#ifndef NETCLIENT_H
+#define NETCLIENT_H
+
+#include <base.h>
+
+// The bounds a zero in netclient_options takes, as the Go package has them.
+constexpr uint64_t netclient_default_dial_ms = 30'000;
+constexpr uint64_t netclient_default_headers_ms = 60'000;
+constexpr uint64_t netclient_default_idle_ms = 60'000;
+constexpr uint64_t netclient_default_give_up_ms = 600'000;
+constexpr uint64_t netclient_default_first_pause_ms = 1'000;
+constexpr uint64_t netclient_default_max_pause_ms = 30'000;
+
+// --- Cancels -----------------------------------------------------------------------------------
+//
+// Ends the requests given it, from any thread: Go's context.Context with its cancel. It is counted:
+// each holder takes a reference (netclient_cancel_ref) and lets it go (netclient_cancel_unref).
+
+// Why a cancel ended: Go's context.Canceled ("context canceled") and context.DeadlineExceeded
+// ("context deadline exceeded", which is a timeout). netclient_ended_not while it hasn't.
+enum netclient_ended : uint8_t {
+    netclient_ended_not,
+    netclient_ended_canceled,
+    netclient_ended_deadline,
+};
+
+// Go's words for why it ended; empty for netclient_ended_not.
+str netclient_ended_text(enum netclient_ended why);
+
+struct netclient_cancel;
+
+// One that ends only when cancelled: Go's context.WithCancel.
+struct netclient_cancel *netclient_cancel_new(void);
+// One that ends by itself once ms have passed: Go's context.WithTimeout.
+struct netclient_cancel *netclient_cancel_with_timeout(uint64_t ms);
+// One that ends when parent does, or when cancelled itself.
+struct netclient_cancel *netclient_cancel_child(struct netclient_cancel *parent);
+// A child that also ends by itself once ms have passed: Go's context.WithTimeout of parent.
+struct netclient_cancel *netclient_cancel_child_with_timeout(struct netclient_cancel *parent, uint64_t ms);
+struct netclient_cancel *netclient_cancel_ref(struct netclient_cancel *c);
+void netclient_cancel_unref(struct netclient_cancel *c);
+// Ends it, and every child of it, unless it has ended already.
+void netclient_cancel_cancel(struct netclient_cancel *c);
+// Why it ended, or netclient_ended_not while it hasn't: Go's ctx.Err().
+enum netclient_ended netclient_cancel_ended(struct netclient_cancel *c);
+// Waits ms, or less once it ends: Go's select on ctx.Done() and time.After. netclient_ended_not
+// when the whole time passed.
+enum netclient_ended netclient_cancel_sleep(struct netclient_cancel *c, uint64_t ms);
+// Waits until it ends, and says why.
+enum netclient_ended netclient_cancel_wait(struct netclient_cancel *c);
+
+// --- Errors ------------------------------------------------------------------------------------
+
+// What kind of failure it was.
+enum netclient_fault : uint8_t {
+    netclient_fault_dial,           // connecting failed: refused, unreachable, reset, or past dial_ms
+    netclient_fault_lookup,         // the host's name didn't resolve
+    netclient_fault_tls_timeout,    // the TLS handshake outlasted dial_ms
+    netclient_fault_tls,            // the TLS handshake was refused: a certificate, an alert
+    netclient_fault_header_timeout, // the headers didn't come within headers_ms
+    netclient_fault_eof,            // the connection closed before an answer
+    netclient_fault_unexpected_eof, // the connection closed inside an answer
+    netclient_fault_io,             // a read or write on the connection failed
+    netclient_fault_stall,          // a body received nothing for its idle limit
+    netclient_fault_gave_up,        // it kept failing until give_up_ms passed without progress
+    netclient_fault_ended,          // the caller's cancel ended it
+    netclient_fault_other,          // anything else: a malformed answer, a bad URL, a redirect refused
+};
+
+// A failure, in the words Go's net/http used: from a call, Go's *url.Error (`Get "<url>":
+// <detail>`); from a body read, the detail alone.
+struct netclient_error {
+    struct error text;
+    size_t detail_at; // where the detail starts in text
+    enum netclient_fault fault;
+    bool timeout;   // Go's Timeout()
+    bool transient; // a network failure that may pass (Go's transient)
+    // A stall's and a give-up's host, and its idle limit or how long it was retried.
+    char host[256];
+    uint64_t ms;
+    // A give-up's last failure: its kind, and where its words start in text.
+    enum netclient_fault last_fault;
+    size_t last_at;
+    // A cancel's reason, for netclient_fault_ended.
+    enum netclient_ended ended;
+};
+
+str netclient_error_text(const struct netclient_error *e);
+// The failure's own reason, without the method and URL.
+str netclient_error_detail(const struct netclient_error *e);
+// A give-up's last failure, in Go's words.
+str netclient_error_last(const struct netclient_error *e);
+// A give-up made outside the client, as a caller with a retry loop of its own over
+// netclient_backoff makes one (netfs's reads): "gave up on <host> after <tried> of retrying a slow
+// or failing link: <last>".
+void netclient_gave_up(struct netclient_error *e, str host, uint64_t tried_ms, str last);
+
+// --- Pacing retries ----------------------------------------------------------------------------
+//
+// Paces the retries of one operation: a jittered pause that doubles from first_pause_ms up to
+// max_pause_ms, given up once give_up_ms has passed without progress (zeros take the defaults).
+// The client paces each request with one, and a file-share reader each read. Start it zeroed but
+// for the bounds.
+struct netclient_backoff {
+    uint64_t give_up_ms;
+    uint64_t first_pause_ms;
+    uint64_t max_pause_ms;
+    // The time in ms (none: the monotonic clock), and the jittered pause (none: between half and
+    // all of it), for tests.
+    uint64_t (*now)(void *ctx);
+    uint64_t (*jitter)(void *ctx, uint64_t pause_ms);
+    void *ctx;
+    uint32_t attempt;
+    uint64_t pause_ms;
+    bool failing;
+    uint64_t failing_since;
+};
+
+// What netclient_backoff_next decided.
+struct netclient_next {
+    uint64_t pause_ms; // the pause before the next attempt
+    uint32_t attempt;  // the next attempt's number
+    uint64_t tried_ms; // how long it has failed without progress
+    bool ok;           // false once give_up_ms has passed without progress
+};
+
+// Counts a failure and returns the pause before the next attempt and its number, or ok false and
+// how long it tried once give_up_ms has passed without progress.
+struct netclient_next netclient_backoff_next(struct netclient_backoff *b);
+// The operation is moving again, so a later failure starts a fresh count.
+void netclient_backoff_progress(struct netclient_backoff *b);
+
+// The line a retry writes, into out: "slow link to <host>: <why>, retrying (<attempt>) in <pause>".
+void netclient_retry_line(struct buf *out, str host, str why, uint32_t attempt, uint64_t pause_ms);
+// Go's Duration.String of ms: 1s, 1.5s, 500ms, 2m30s, 10m0s, 1h0m0s.
+void netclient_duration(struct buf *out, uint64_t ms);
+
+// --- The client --------------------------------------------------------------------------------
+
+enum netclient_redirects : uint8_t {
+    netclient_redirects_follow, // up to 10, as Go's client does by default
+    netclient_redirects_never,  // none: a redirect is the answer, so a credential goes only where it was meant
+};
+
+// Takes each retry's line.
+typedef void netclient_log_fn(void *ctx, str line);
+
+// A client's bounds; a zero takes its default.
+struct netclient_options {
+    uint64_t dial_ms;        // connecting, TLS included
+    uint64_t headers_ms;     // waiting for the response's headers once sent
+    uint64_t idle_ms;        // a body with no bytes arriving
+    uint64_t give_up_ms;     // retrying without progress
+    uint64_t first_pause_ms; // the first retry's pause
+    uint64_t max_pause_ms;   // the most a pause doubles to
+    netclient_log_fn *log;   // none writes the line to stderr
+    void *log_ctx;
+    // One attempt, still bounded by dial, headers and idle: for tests of what a caller does with a
+    // failure.
+    bool no_retry;
+    enum netclient_redirects redirects;
+};
+
+struct netclient_client;
+
+// A client with o's bounds (o may be nullptr for every default). It has no total timeout: each
+// phase is bounded. Its connections are kept open between calls; any thread may use it.
+struct netclient_client *netclient_client_new(const struct netclient_options *o);
+// Closes its connections and frees it; no call may be running on it.
+void netclient_client_free(struct netclient_client *c);
+// The shared client, logging retries to stderr, made on first use and kept for the process.
+struct netclient_client *netclient_shared(void);
+// Closes the connections kept open between calls.
+void netclient_close_idle_connections(struct netclient_client *c);
+
+// Whether sending a request again is safe.
+enum netclient_replay : uint8_t {
+    netclient_replay_by_method,  // GET, HEAD, OPTIONS, TRACE, PUT and DELETE are
+    netclient_replay_idempotent, // safe although its method says otherwise (Go's Idempotent)
+    netclient_replay_never,      // unsafe although its method says otherwise (Go's NoReplay)
+};
+
+struct netclient_header {
+    str name;
+    str value;
+};
+
+// A request to send. Its strings are the caller's, read during the call.
+struct netclient_request {
+    str method; // empty is GET
+    str url;
+    const struct netclient_header *headers;
+    size_t header_count;
+    bool has_body;
+    str body;
+    enum netclient_replay replay;
+    // Ends it where it is once this ends (Go's request context): connecting, waiting for headers,
+    // in a retry's pause, or part-way through its body. The response keeps its own reference.
+    struct netclient_cancel *cancel;
+    // Its body's idle limit in place of the client's, or zero for the client's.
+    uint64_t idle_ms;
+};
+
+struct netclient_response;
+
+// Sends req, retrying what is safe to retry and following redirects as Go's client does. On
+// success *out is the caller's to free with netclient_response_free.
+STATUS enum status netclient_send(struct netclient_client *c, const struct netclient_request *req,
+                                  struct netclient_response **out, struct netclient_error *err);
+STATUS enum status netclient_get(struct netclient_client *c, str url, struct netclient_response **out,
+                                 struct netclient_error *err);
+STATUS enum status netclient_post(struct netclient_client *c, str url, str content_type, str body,
+                                  struct netclient_response **out, struct netclient_error *err);
+
+// The status code: 200.
+uint16_t netclient_response_status(const struct netclient_response *r);
+// The status as Go's resp.Status has it: "200 OK".
+str netclient_response_status_line(const struct netclient_response *r);
+// A header's first value, its name in any case.
+bool netclient_response_header(const struct netclient_response *r, str name, str *value);
+size_t netclient_response_header_count(const struct netclient_response *r);
+struct netclient_header netclient_response_header_at(const struct netclient_response *r, size_t i);
+// The body's length when the server gave it and it wasn't unpacked.
+bool netclient_response_content_length(const struct netclient_response *r, uint64_t *length);
+// The body was gzip the client asked for, and is read unpacked.
+bool netclient_response_uncompressed(const struct netclient_response *r);
+// The URL this answer came from, after any redirect.
+str netclient_response_url(const struct netclient_response *r);
+// Reads up to cap bytes of the body into buf; *got 0 is its end. A failure reads as the detail
+// alone ("no data from <host> for 1m0s", "context canceled"), after the bytes already read.
+STATUS enum status netclient_response_read(struct netclient_response *r, char *buf, size_t cap, size_t *got,
+                                           struct netclient_error *err);
+// The rest of the body, appended to out: Go's io.ReadAll.
+STATUS enum status netclient_response_read_all(struct netclient_response *r, struct buf *out,
+                                               struct netclient_error *err);
+// Bytes of the body delivered so far.
+uint64_t netclient_response_delivered(const struct netclient_response *r);
+// Frees it, closing its connection unless its body was read to its end.
+void netclient_response_free(struct netclient_response *r);
+
+#endif
