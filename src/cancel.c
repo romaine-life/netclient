@@ -69,7 +69,7 @@ static struct netclient_cancel *cancel_child(struct netclient_cancel *parent, ui
     if (ended == netclient_ended_not) {
         if (parent->child_count == parent->child_cap) {
             size_t cap = parent->child_cap == 0 ? 4 : parent->child_cap * 2;
-            parent->children = ALLOC_RESIZE(alloc_heap(), parent->children, parent->child_cap, cap);
+            parent->children = NC_GROW(alloc_heap(), parent->children, parent->child_cap, cap);
             parent->child_cap = cap;
         }
         parent->children[parent->child_count++] = child;
@@ -203,7 +203,7 @@ void netclient_cancel_watch(struct netclient_cancel *c, CURLM *multi, bool on) {
     if (on) {
         if (c->watcher_count == c->watcher_cap) {
             size_t cap = c->watcher_cap == 0 ? 2 : c->watcher_cap * 2;
-            c->watchers = ALLOC_RESIZE(alloc_heap(), c->watchers, c->watcher_cap, cap);
+            c->watchers = NC_GROW(alloc_heap(), c->watchers, c->watcher_cap, cap);
             c->watcher_cap = cap;
         }
         c->watchers[c->watcher_count++] = multi;

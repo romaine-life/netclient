@@ -129,7 +129,7 @@ void netclient_push_dial_fault(struct netclient_client *c, const struct netclien
     platform_mutex_lock(&c->faults_lock);
     if (c->dial_fault_count == c->dial_fault_cap) {
         size_t cap = c->dial_fault_cap == 0 ? 4 : c->dial_fault_cap * 2;
-        c->dial_faults = ALLOC_RESIZE(c->a, c->dial_faults, c->dial_fault_cap, cap);
+        c->dial_faults = NC_GROW(c->a, c->dial_faults, c->dial_fault_cap, cap);
         c->dial_fault_cap = cap;
     }
     c->dial_faults[c->dial_fault_count++] = *fault;

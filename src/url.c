@@ -64,7 +64,7 @@ void netclient_prepared_drop(struct netclient_prepared *p) {
 void netclient_prepared_add(struct netclient_prepared *p, str name, str value) {
     if (p->header_count == p->header_cap) {
         size_t cap = p->header_cap == 0 ? 8 : p->header_cap * 2;
-        p->headers = ALLOC_RESIZE(p->method.a, p->headers, p->header_cap, cap);
+        p->headers = NC_GROW(p->method.a, p->headers, p->header_cap, cap);
         p->header_cap = cap;
     }
     size_t at = p->header_text.len;

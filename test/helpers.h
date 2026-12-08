@@ -7,6 +7,8 @@
 
 #include <ammon_test.h>
 
+#include <stdio.h>
+
 constexpr uint64_t IDLE_MS = 60'000;
 
 // Time the test moves: waits end only on fake_advance, and a sleep moves time on at once, so no
@@ -133,6 +135,16 @@ static bool read_exact(struct netclient_response *r, char *buf, size_t n) {
         total += got;
     }
     return true;
+}
+
+// Whether a call came back ok, its error printed when not.
+static inline bool said_ok(enum status s, const struct netclient_error *err) {
+    if (s != status_ok) {
+        str text = netclient_error_text(err);
+        fprintf(stderr, "  error: %.*s
+", NC_S(text));
+    }
+    return s == status_ok;
 }
 
 #endif

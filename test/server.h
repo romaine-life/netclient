@@ -249,7 +249,7 @@ static void conn_serve(void *arg) {
         size_t hit = ++srv->hits;
         if (srv->seen_count == srv->seen_cap) {
             size_t cap = srv->seen_cap == 0 ? 8 : srv->seen_cap * 2;
-            srv->seen = ALLOC_RESIZE(alloc_heap(), srv->seen, srv->seen_cap, cap);
+            srv->seen = NC_GROW(alloc_heap(), srv->seen, srv->seen_cap, cap);
             srv->seen_cap = cap;
         }
         srv->seen[srv->seen_count++] = req;
@@ -280,7 +280,7 @@ static void server_accept(void *arg) {
         srv->conns++;
         if (srv->live_count == srv->live_cap) {
             size_t cap = srv->live_cap == 0 ? 8 : srv->live_cap * 2;
-            srv->live = ALLOC_RESIZE(alloc_heap(), srv->live, srv->live_cap, cap);
+            srv->live = NC_GROW(alloc_heap(), srv->live, srv->live_cap, cap);
             srv->live_cap = cap;
         }
         srv->live[srv->live_count++] = c;

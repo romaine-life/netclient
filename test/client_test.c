@@ -51,7 +51,7 @@ TEST(stalled_body_fails_after_idle) {
     struct netclient_client *c = test_client(&clock, &log);
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_get(c, str_from(srv->url), &r, &err) == status_ok);
+    CHECK(said_ok(netclient_get(c, str_from(srv->url), &r, &err), &err));
     char first[10];
     CHECK(read_exact(r, first, sizeof first));
     fake_advance(&clock, IDLE_MS - 1'000);
@@ -97,7 +97,7 @@ TEST(slow_moving_body_succeeds) {
     struct netclient_client *c = test_client(&clock, &log);
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_get(c, str_from(srv->url), &r, &err) == status_ok);
+    CHECK(said_ok(netclient_get(c, str_from(srv->url), &r, &err), &err));
     struct buf got;
     buf_init(&got, alloc_heap());
     for (int i = 0; i < 5; i++) {
@@ -144,7 +144,7 @@ TEST(retries_503) {
     struct netclient_client *c = test_client(&clock, &log);
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_get(c, str_from(srv->url), &r, &err) == status_ok);
+    CHECK(said_ok(netclient_get(c, str_from(srv->url), &r, &err), &err));
     EXPECT_EQ(netclient_response_status(r), 200);
     struct buf body;
     buf_init(&body, alloc_heap());
@@ -218,7 +218,7 @@ TEST(idempotent_post_resent) {
                                     .replay = netclient_replay_idempotent};
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_send(c, &req, &r, &err) == status_ok);
+    CHECK(said_ok(netclient_send(c, &req, &r, &err), &err));
     struct buf body;
     buf_init(&body, alloc_heap());
     EXPECT_STR_EQ(body_of(r, &body), STR("again"));
@@ -252,7 +252,7 @@ TEST(post_retried_after_dial_failure) {
     netclient_push_dial_fault(c, &dial);
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_post(c, str_from(srv->url), STR("text/plain"), STR("body"), &r, &err) == status_ok);
+    CHECK(said_ok(netclient_post(c, str_from(srv->url), STR("text/plain"), STR("body"), &r, &err), &err));
     struct buf body;
     buf_init(&body, alloc_heap());
     EXPECT_STR_EQ(body_of(r, &body), STR("body"));
@@ -305,7 +305,7 @@ TEST(range_resume) {
     struct netclient_client *c = test_client(&clock, &log);
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_get(c, str_from(srv->url), &r, &err) == status_ok);
+    CHECK(said_ok(netclient_get(c, str_from(srv->url), &r, &err), &err));
     struct buf got;
     buf_init(&got, alloc_heap());
     EXPECT_STR_EQ(body_of(r, &got), buf_str(&data));
@@ -374,7 +374,7 @@ TEST(gives_up_on_503_with_the_answer) {
     struct netclient_client *c = test_client_with(&clock, &log, (struct netclient_options){.give_up_ms = 5'000});
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_get(c, str_from(srv->url), &r, &err) == status_ok);
+    CHECK(said_ok(netclient_get(c, str_from(srv->url), &r, &err), &err));
     EXPECT_EQ(netclient_response_status(r), 502);
     EXPECT_CONTAINS(buf_str(&log.lines), "giving up after 5s");
     netclient_response_free(r);
@@ -404,7 +404,7 @@ TEST(no_replay_put) {
         .method = STR("PUT"), .url = str_from(srv->url), .has_body = true, .body = STR("v2"), .replay = netclient_replay_never};
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_send(c, &req, &r, &err) == status_ok);
+    CHECK(said_ok(netclient_send(c, &req, &r, &err), &err));
     EXPECT_EQ(netclient_response_status(r), 503);
     EXPECT_EQ(server_hits(srv), 1);
     netclient_response_free(r);
@@ -468,7 +468,7 @@ TEST(redirects_as_gos_client) {
         .method = STR("POST"), .url = str_from(url), .headers = post_headers, .header_count = 2, .has_body = true, .body = STR("x")};
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_send(c, &post, &r, &err) == status_ok);
+    CHECK(said_ok(netclient_send(c, &post, &r, &err), &err));
     struct buf body, want;
     buf_init(&body, alloc_heap());
     buf_init(&want, alloc_heap());
@@ -479,14 +479,14 @@ TEST(redirects_as_gos_client) {
     snprintf(url, sizeof url, "http://%s/away", srv->addr);
     struct netclient_header auth = {STR("Authorization"), STR("secret")};
     struct netclient_request away = {.method = STR("GET"), .url = str_from(url), .headers = &auth, .header_count = 1};
-    CHECK(netclient_send(c, &away, &r, &err) == status_ok);
+    CHECK(said_ok(netclient_send(c, &away, &r, &err), &err));
     buf_clear(&body);
     EXPECT_STR_EQ(body_of(r, &body), STR("GET /there auth="));
     netclient_response_free(r);
 
     // Never: the redirect is the answer.
     struct netclient_client *never = test_client_with(&clock, &log, (struct netclient_options){.redirects = netclient_redirects_never});
-    CHECK(netclient_get(never, str_from(url), &r, &err) == status_ok);
+    CHECK(said_ok(netclient_get(never, str_from(url), &r, &err), &err));
     EXPECT_EQ(netclient_response_status(r), 302);
     netclient_response_free(r);
     buf_drop(&body);
@@ -565,7 +565,7 @@ TEST(gzip_is_asked_for_and_unpacked) {
     struct netclient_client *c = test_client(&clock, &log);
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_get(c, str_from(srv->url), &r, &err) == status_ok);
+    CHECK(said_ok(netclient_get(c, str_from(srv->url), &r, &err), &err));
     EXPECT(netclient_response_uncompressed(r));
     str value;
     EXPECT(!netclient_response_header(r, STR("Content-Encoding"), &value));
@@ -577,7 +577,7 @@ TEST(gzip_is_asked_for_and_unpacked) {
     netclient_response_free(r);
     struct netclient_header mine = {STR("Accept-Encoding"), STR("identity")};
     struct netclient_request req = {.method = STR("GET"), .url = str_from(srv->url), .headers = &mine, .header_count = 1};
-    CHECK(netclient_send(c, &req, &r, &err) == status_ok);
+    CHECK(said_ok(netclient_send(c, &req, &r, &err), &err));
     buf_clear(&body);
     EXPECT_STR_EQ(body_of(r, &body), STR("identity"));
     netclient_response_free(r);
@@ -630,7 +630,7 @@ TEST(connections_are_reused) {
     for (int i = 0; i < 3; i++) {
         struct netclient_response *r = nullptr;
         struct netclient_error err;
-        CHECK(netclient_get(c, str_from(srv->url), &r, &err) == status_ok);
+        CHECK(said_ok(netclient_get(c, str_from(srv->url), &r, &err), &err));
         struct buf body;
         buf_init(&body, alloc_heap());
         EXPECT_STR_EQ(body_of(r, &body), STR("ok"));
@@ -741,7 +741,7 @@ TEST(cancel_ends_a_body_read) {
     struct netclient_request req = {.method = STR("GET"), .url = str_from(srv->url), .cancel = cancel};
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_send(c, &req, &r, &err) == status_ok);
+    CHECK(said_ok(netclient_send(c, &req, &r, &err), &err));
     char first[10];
     EXPECT(read_exact(r, first, sizeof first));
     struct platform_thread *t = nullptr;
@@ -804,7 +804,7 @@ TEST(a_requests_idle_limit_replaces_the_clients) {
     struct netclient_request req = {.method = STR("GET"), .url = str_from(srv->url), .idle_ms = 300'000};
     struct netclient_response *r = nullptr;
     struct netclient_error err;
-    CHECK(netclient_send(c, &req, &r, &err) == status_ok);
+    CHECK(said_ok(netclient_send(c, &req, &r, &err), &err));
     char first[10];
     EXPECT(read_exact(r, first, sizeof first));
     // Past the client's 60 s, still within the request's 5 minutes.

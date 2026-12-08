@@ -120,7 +120,7 @@ bool netclient_heads_get(const struct netclient_heads *h, str name, str *value) 
 static void heads_add(struct netclient_heads *h, str name, str value) {
     if (h->len == h->cap) {
         size_t cap = h->cap == 0 ? 16 : h->cap * 2;
-        h->items = ALLOC_RESIZE(h->text.a, h->items, h->cap, cap);
+        h->items = NC_GROW(h->text.a, h->items, h->cap, cap);
         h->cap = cap;
     }
     size_t at = h->text.len;

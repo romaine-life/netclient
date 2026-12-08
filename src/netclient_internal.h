@@ -17,6 +17,10 @@
 
 #define NC_S(s) (int)(s).len, (s).ptr
 
+// An array grown to new_count: a first grab when it has none yet, as base's resize wants one.
+#define NC_GROW(a, ptr, old_count, new_count)                                                                    \
+    ((ptr) == nullptr ? ALLOC((a), typeof(*(ptr)), (new_count)) : ALLOC_RESIZE((a), (ptr), (old_count), (new_count)))
+
 // --- Time ---------------------------------------------------------------------------------------
 
 // Time, which tests replace: the time, sleeps, and the waits a body's idle limit makes.

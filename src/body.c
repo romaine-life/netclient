@@ -104,7 +104,7 @@ struct netclient_response *netclient_respond(struct netclient_call *call, struct
         }
         if (r->heads.len == r->heads.cap) {
             size_t cap = r->heads.cap == 0 ? 16 : r->heads.cap * 2;
-            r->heads.items = ALLOC_RESIZE(a, r->heads.items, r->heads.cap, cap);
+            r->heads.items = NC_GROW(a, r->heads.items, r->heads.cap, cap);
             r->heads.cap = cap;
         }
         size_t at = r->heads.text.len;
