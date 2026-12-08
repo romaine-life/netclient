@@ -22,6 +22,7 @@ typedef SOCKET server_socket;
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int server_socket;
@@ -159,9 +160,31 @@ static void server_drop(struct conn *c) {
     c->dropped = true;
 }
 
-// One byte of the connection, or -1 at its end.
+// Whether the server is stopping.
+static bool server_stopping(struct server *srv) {
+    platform_mutex_lock(&srv->lock);
+    bool stopping = srv->stopping;
+    platform_mutex_unlock(&srv->lock);
+    return stopping;
+}
+
+// One byte of the connection, or -1 at its end or once the server stops: it looks every 50 ms,
+// since a shutdown doesn't wake a blocked recv on Windows while the client keeps its end open.
 static int conn_byte(struct conn *c) {
     if (c->in_at == c->in_len) {
+        for (;;) {
+            fd_set readable;
+            FD_ZERO(&readable);
+            FD_SET(c->s, &readable);
+            struct timeval wait = {.tv_sec = 0, .tv_usec = 50'000};
+            int ready = select((int)c->s + 1, &readable, nullptr, nullptr, &wait);
+            if (ready > 0) {
+                break;
+            }
+            if (ready < 0 || server_stopping(c->server)) {
+                return -1;
+            }
+        }
         int n = recv(c->s, c->in, (int)sizeof c->in, 0);
         if (n <= 0) {
             return -1;
