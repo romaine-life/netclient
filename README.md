@@ -137,7 +137,10 @@ answer, and a send or receive on a refused upgrade fails with `websocket: bad ha
 several frames comes as one), `netclient_ws_close` for the server's close and `netclient_ws_end` once
 the connection has ended without one; curl answers pings
 itself. Only `ws` and `wss` URLs open. The answer to a refused upgrade has no body to read:
-curl drops it.
+curl drops it. `netclient_ws_wake`, from any thread, ends the user's wait at once without
+ending the WebSocket, so one thread can wait on both the server and its own queue to send
+(tuimail's relay, ORD-400); a request's `max_message` caps what a message may grow to before it
+fails with `websocket: read limit exceeded`.
 
 **A TLS stream** (`netclient_tls_open`, ORD-392), for protocols that aren't HTTP: tuimail's
 IMAP, POP3 and SMTP, and its own HTTP requests over its own connections. mbedTLS's client on a

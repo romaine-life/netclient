@@ -294,6 +294,9 @@ struct netclient_ws_request {
     const struct netclient_header *headers;
     size_t header_count;
     struct netclient_cancel *cancel;
+    // The biggest message taken (0: no limit): one past it fails netclient_ws_recv with Go's
+    // gorilla's words, "websocket: read limit exceeded", before more of it is held.
+    size_t max_message;
 };
 
 // A message's kind, as its frame's opcode names it.
@@ -331,6 +334,11 @@ STATUS enum status netclient_ws_send(struct netclient_ws *ws, enum netclient_ws_
 // breaks or the cancel ends.
 STATUS enum status netclient_ws_recv(struct netclient_ws *ws, uint64_t ms, enum netclient_ws_kind *kind,
                                      struct buf *out, struct netclient_error *err);
+// Ends a wait in netclient_ws_recv on another thread at once (netclient_ws_none), or the next one
+// when none is waiting, without ending the WebSocket: so the thread that uses it can wait for the
+// next message and still be told, by an event, that it has something to send. Any thread may call
+// it while the WebSocket lives.
+void netclient_ws_wake(struct netclient_ws *ws);
 // Closes the connection, without a close message, and frees it.
 void netclient_ws_free(struct netclient_ws *ws);
 

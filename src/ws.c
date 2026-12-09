@@ -6,6 +6,7 @@
 #include "netclient_internal.h"
 
 #include <limits.h>
+#include <stdatomic.h>
 #include <string.h>
 
 struct netclient_ws {
@@ -17,6 +18,9 @@ struct netclient_ws {
     // A message part-way: its kind once its first frame came, and its payload so far.
     enum netclient_ws_kind partial_kind;
     struct buf partial;
+    size_t max_message; // 0: no limit
+    // netclient_ws_wake was called: the next wait in netclient_ws_recv ends at once.
+    atomic_bool woken;
 };
 
 uint16_t netclient_ws_status(const struct netclient_ws *ws) {
@@ -130,6 +134,8 @@ STATUS enum status netclient_ws_open(struct netclient_client *c, const struct ne
     }
     struct netclient_ws *ws = ALLOC_ZEROED(a, struct netclient_ws, 1);
     ws->a = a;
+    ws->max_message = req->max_message;
+    atomic_init(&ws->woken, false);
     ws->call = netclient_call_new(c, &prepared, netclient_replay_never, 0, req->cancel);
     buf_init(&ws->status_line, a);
     buf_init(&ws->partial, a);
@@ -304,6 +310,12 @@ static enum netclient_ws_kind ws_kind(int flags) {
     return netclient_ws_none;
 }
 
+// Whether a message would pass max: held bytes of it so far, n more now, and left more of this frame.
+static bool ws_over(size_t held, size_t n, curl_off_t left, size_t max) {
+    size_t total = netclient_plus(held, n);
+    return total > max || (left > 0 && (uint64_t)left > netclient_minus(max, total));
+}
+
 STATUS enum status netclient_ws_recv(struct netclient_ws *ws, uint64_t ms, enum netclient_ws_kind *kind,
                                      struct buf *out, struct netclient_error *err) {
     *kind = netclient_ws_none;
@@ -328,6 +340,10 @@ STATUS enum status netclient_ws_recv(struct netclient_ws *ws, uint64_t ms, enum 
             if (ws->partial_kind == netclient_ws_none) {
                 ws->partial_kind = ws_kind(meta->flags);
             }
+            if (ws->max_message != 0 && ws_over(ws->partial.len, n, meta->bytesleft, ws->max_message)) {
+                netclient_fault(err, netclient_fault_other, "websocket: read limit exceeded");
+                return status_failed;
+            }
             buf_put(&ws->partial, (str){chunk, n});
             if (meta->bytesleft == 0 && !ws_has(meta->flags, CURLWS_CONT)) {
                 *kind = ws->partial_kind;
@@ -346,10 +362,18 @@ STATUS enum status netclient_ws_recv(struct netclient_ws *ws, uint64_t ms, enum 
             ws_failed(ws, r, err);
             return status_failed;
         }
+        if (atomic_exchange(&ws->woken, false)) {
+            return status_ok;
+        }
         uint64_t now = netclient_now_ms();
         if (now >= deadline) {
             return status_ok;
         }
         ws_wait(ws, CURL_WAIT_POLLIN, deadline - now);
     }
+}
+
+void netclient_ws_wake(struct netclient_ws *ws) {
+    atomic_store(&ws->woken, true);
+    (void)curl_multi_wakeup(ws->t->multi);
 }
