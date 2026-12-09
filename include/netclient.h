@@ -30,6 +30,7 @@
 #define NETCLIENT_H
 
 #include <base.h>
+#include <platform/ipc.h>
 
 // The bounds a zero in netclient_options takes, as the Go package has them.
 constexpr uint64_t netclient_default_dial_ms = 30'000;
@@ -328,5 +329,52 @@ STATUS enum status netclient_ws_recv(struct netclient_ws *ws, uint64_t ms, enum 
                                      struct buf *out, struct netclient_error *err);
 // Closes the connection, without a close message, and frees it.
 void netclient_ws_free(struct netclient_ws *ws);
+
+// --- A TLS stream over a TCP connection ---------------------------------------------------------
+//
+// TLS 1.2 or 1.3 on a connection the caller dialed (platform_tcp_dial), from its start or after a
+// protocol's STARTTLS, for protocols that aren't HTTP: tuimail's IMAP, POP3 and SMTP and its HTTP
+// over its own connections (the Rust's tokio-rustls with rustls-platform-verifier, ORD-392). The
+// server's certificate is checked, with its name, against what the OS trusts (as curl's requests
+// are) and the caller's own certificates. Nothing is retried: the caller's protocol drives it, and
+// every wait has the caller's limit. One thread uses a stream at a time; a trust may be shared.
+
+// Why a TLS stream failed.
+enum netclient_tls_failure : uint8_t {
+    netclient_tls_timed_out,   // the time ran out first
+    netclient_tls_dropped,     // the connection ended or was reset under it
+    netclient_tls_io,          // reading or writing the connection failed otherwise (the OS's words)
+    netclient_tls_certificate, // the server's certificate was refused (Go's words: x509: ...)
+    netclient_tls_handshake,   // TLS failed otherwise: an alert, a protocol error
+};
+
+// What a stream trusts.
+struct netclient_tls_trust;
+
+// The OS's roots, and the certificates of extra_pem (PEM; empty for none), which are trusted as
+// roots too and, presented by the server as its own byte for byte, accepted whatever their name or
+// issuer (pinned: servers that make their own, such as Proton Mail Bridge). An extra_pem with no
+// certificate fails ("no certificate in it"), as does one with a certificate that doesn't read. Its
+// own is freed with netclient_tls_trust_free.
+STATUS enum status netclient_tls_trust_new(str extra_pem, struct netclient_tls_trust **out, struct error *err);
+void netclient_tls_trust_free(struct netclient_tls_trust *t);
+
+struct netclient_tls;
+
+// TLS on stream (still the caller's, to close after netclient_tls_free) with the server checked as
+// host, a name or an IP address without brackets; the handshake within ms (0: no limit). trust
+// must outlive the stream.
+STATUS enum status netclient_tls_open(struct platform_stream stream, str host, const struct netclient_tls_trust *trust,
+                                      uint64_t ms, struct netclient_tls **out, enum netclient_tls_failure *why,
+                                      struct error *err);
+// Reads up to cap bytes within ms (0: no limit); *got == 0 at the end: the server's close_notify or
+// the connection closed without one, as some servers close it.
+STATUS enum status netclient_tls_read(struct netclient_tls *s, void *buffer, size_t cap, uint64_t ms, size_t *got,
+                                      enum netclient_tls_failure *why, struct error *err);
+// Writes all of bytes within ms (0: no limit).
+STATUS enum status netclient_tls_write(struct netclient_tls *s, str bytes, uint64_t ms,
+                                       enum netclient_tls_failure *why, struct error *err);
+// Frees it without a close_notify, as the Rust's stream is dropped; the connection stays open.
+void netclient_tls_free(struct netclient_tls *s);
 
 #endif

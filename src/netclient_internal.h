@@ -139,6 +139,8 @@ struct netclient_client *netclient_client_timed(const struct netclient_options *
 void netclient_push_dial_fault(struct netclient_client *c, const struct netclient_error *fault);
 // Tests: the certificates trusted in place of the system's (PEM), or nothing to go back to them.
 void netclient_test_roots(str pem);
+// The test's certificates (PEM, with its terminating zero) when a test set them.
+bool netclient_test_roots_get(str *pem);
 
 // --- URLs (over curl's URL API) ---------------------------------------------------------------------
 
