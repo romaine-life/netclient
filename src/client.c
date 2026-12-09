@@ -65,6 +65,12 @@ struct netclient_client *netclient_client_timed(const struct netclient_options *
     c->log_ctx = o->log_ctx;
     c->no_retry = o->no_retry;
     c->redirects = o->redirects;
+    if (o->roots_pem.len > 0) {
+        buf_init(&c->roots, a);
+        buf_put(&c->roots, o->roots_pem);
+        buf_put_byte(&c->roots, '\0');
+        c->has_roots = true;
+    }
     c->clock = clock != nullptr ? clock : netclient_real_clock();
     c->jitter = jitter;
     c->jitter_ctx = jitter_ctx;
@@ -91,6 +97,9 @@ void netclient_client_free(struct netclient_client *c) {
     }
     platform_mutex_finish(&c->faults_lock);
     platform_mutex_finish(&c->curl_lock);
+    if (c->has_roots) {
+        buf_drop(&c->roots);
+    }
     ALLOC_DROP(c->a, c->dial_faults, c->dial_fault_cap);
     ALLOC_DROP(c->a, c, 1);
 }

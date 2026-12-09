@@ -188,6 +188,10 @@ struct netclient_options {
     // failure.
     bool no_retry;
     enum netclient_redirects redirects;
+    // The certificates (PEM) its TLS trusts in place of the OS's, as Go's transport with
+    // TLSClientConfig.RootCAs: a server of one's own, the home cluster's API under its own CA.
+    // Empty for the OS's. Copied; the caller's may go once the client is made.
+    str roots_pem;
 };
 
 struct netclient_client;
