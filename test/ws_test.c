@@ -1,8 +1,8 @@
 // The WebSocket client (src/ws.c) against a server of the test's own on 127.0.0.1: the upgrade with
 // its subprotocol, whole messages each way (one in two frames, one past 64 KiB), the server's close,
-// a refused upgrade, a wait that times out, a wait the cancel ends, and a connection that ends
-// without a close. Every read the server makes is bounded, so a client that never sends fails the
-// test rather than hanging it.
+// a refused upgrade, a wait that times out, a wait the cancel ends, a wait a wake ends, a message
+// past the limit, and a connection that ends without a close. Every read the server makes is
+// bounded, so a client that never sends fails the test rather than hanging it.
 #include "netclient.h"
 
 #include <ammon_test.h>
@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "platform/core.h"
 #include "platform/ipc.h"
 #include "platform/thread.h"
 
@@ -402,5 +403,90 @@ TEST(only_ws_urls_open) {
     struct netclient_error err;
     EXPECT(netclient_ws_open(c, &req, &ws, &err) != status_ok);
     EXPECT_STR_EQ(netclient_error_text(&err), STR("Get \"https://example.invalid/x\": unsupported protocol scheme \"https\""));
+    netclient_client_free(c);
+}
+
+// Wakes the WebSocket after a moment, from a thread of its own.
+static void waker_run(void *arg) {
+    platform_retry_pause_ms(100);
+    netclient_ws_wake(arg);
+}
+
+TEST(a_wake_ends_a_wait_without_ending_the_websocket) {
+    struct error started;
+    CHECK(netclient_crypto_start(&started) == status_ok);
+    struct server sv;
+    server_start(&sv, script_quiet);
+    struct netclient_client *c = client();
+    struct buf url = {0};
+    buf_init(&url, alloc_heap());
+    url_of(&url, &sv);
+    struct netclient_ws_request req = {.url = buf_str(&url), .headers = asked, .header_count = 2};
+    struct netclient_ws *ws = nullptr;
+    struct netclient_error err;
+    CHECK(netclient_ws_open(c, &req, &ws, &err) == status_ok);
+    struct buf got = {0};
+    buf_init(&got, alloc_heap());
+    enum netclient_ws_kind kind = netclient_ws_binary;
+    // Woken from another thread, a long wait ends at once.
+    struct platform_thread *waker = nullptr;
+    CHECK(platform_thread_start(waker_run, ws, 0, "waker", &waker, &started) == status_ok);
+    uint64_t at = platform_timer_ms();
+    CHECK(netclient_ws_recv(ws, 20'000, &kind, &got, &err) == status_ok);
+    EXPECT_EQ(kind, netclient_ws_none);
+    EXPECT(platform_timer_ms() - at < 10'000);
+    platform_thread_join(waker);
+    // A wake with no wait under way ends the next one; the one after waits as asked.
+    netclient_ws_wake(ws);
+    kind = netclient_ws_binary;
+    CHECK(netclient_ws_recv(ws, 20'000, &kind, &got, &err) == status_ok);
+    EXPECT_EQ(kind, netclient_ws_none);
+    kind = netclient_ws_binary;
+    CHECK(netclient_ws_recv(ws, 50, &kind, &got, &err) == status_ok);
+    EXPECT_EQ(kind, netclient_ws_none);
+    // The WebSocket is still open: the server's end is seen.
+    bool word = true;
+    CHECK(platform_queue_send(sv.go, &word));
+    CHECK(netclient_ws_recv(ws, 5000, &kind, &got, &err) == status_ok);
+    EXPECT_EQ(kind, netclient_ws_end);
+    buf_drop(&got);
+    netclient_ws_free(ws);
+    server_stop(&sv);
+    EXPECT(sv.ok);
+    buf_drop(&url);
+    netclient_client_free(c);
+}
+
+TEST(a_message_past_the_limit_fails) {
+    struct error started;
+    CHECK(netclient_crypto_start(&started) == status_ok);
+    struct server sv;
+    server_start(&sv, script_echo);
+    struct netclient_client *c = client();
+    struct buf url = {0};
+    buf_init(&url, alloc_heap());
+    url_of(&url, &sv);
+    struct netclient_ws_request req = {.url = buf_str(&url), .headers = asked, .header_count = 2, .max_message = 1000};
+    struct netclient_ws *ws = nullptr;
+    struct netclient_error err;
+    CHECK(netclient_ws_open(c, &req, &ws, &err) == status_ok);
+    CHECK(netclient_ws_send(ws, netclient_ws_binary, STR("\0hello"), &err) == status_ok);
+    struct buf got = {0};
+    buf_init(&got, alloc_heap());
+    enum netclient_ws_kind kind = netclient_ws_none;
+    CHECK(netclient_ws_recv(ws, 5000, &kind, &got, &err) == status_ok);
+    EXPECT_STR_EQ(buf_str(&got), STR("\1hello"));
+    buf_clear(&got);
+    CHECK(netclient_ws_recv(ws, 5000, &kind, &got, &err) == status_ok);
+    EXPECT_STR_EQ(buf_str(&got), STR("abcd"));
+    buf_clear(&got);
+    // 70,000 bytes: refused before they are held.
+    EXPECT(netclient_ws_recv(ws, 5000, &kind, &got, &err) != status_ok);
+    EXPECT_STR_EQ(netclient_error_text(&err), STR("websocket: read limit exceeded"));
+    EXPECT_EQ(got.len, 0);
+    buf_drop(&got);
+    netclient_ws_free(ws);
+    server_stop(&sv);
+    buf_drop(&url);
     netclient_client_free(c);
 }
