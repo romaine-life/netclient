@@ -176,6 +176,27 @@ void netclient_call_free(struct netclient_call *call) {
     ALLOC_DROP(call->client->a, call, 1);
 }
 
+struct netclient_call *netclient_call_new(struct netclient_client *c, struct netclient_prepared *req, enum netclient_replay replay,
+                                          uint64_t idle_ms, struct netclient_cancel *cancel) {
+    struct netclient_call *call = ALLOC_ZEROED(c->a, struct netclient_call, 1);
+    call->client = c;
+    call->req = *req;
+    buf_init(&call->host, c->a);
+    netclient_url_authority(&call->host, call->req.url);
+    call->replay = replay;
+    call->idle_ms = client_default(idle_ms, c->idle_ms);
+    call->cancel = cancel != nullptr ? netclient_cancel_ref(cancel) : nullptr;
+    call->backoff = (struct netclient_backoff){
+        .give_up_ms = c->give_up_ms,
+        .first_pause_ms = c->first_pause_ms,
+        .max_pause_ms = c->max_pause_ms,
+        .now = call_now,
+        .jitter = c->jitter != nullptr ? call_jitter : nullptr,
+        .ctx = call,
+    };
+    return call;
+}
+
 // Whether sending it again is safe: by its method, or as the caller marked it.
 static bool call_replayable(const struct netclient_call *call) {
     str m = buf_str(&call->req.method);
@@ -203,22 +224,7 @@ static bool call_allowed(const struct netclient_call *call, bool sent, const str
 STATUS static enum status round_trip(struct netclient_client *c, struct netclient_prepared *req,
                                      const struct netclient_request *asked, struct netclient_response **out,
                                      struct netclient_error *err) {
-    struct netclient_call *call = ALLOC_ZEROED(c->a, struct netclient_call, 1);
-    call->client = c;
-    call->req = *req;
-    buf_init(&call->host, c->a);
-    netclient_url_authority(&call->host, call->req.url);
-    call->replay = asked->replay;
-    call->idle_ms = client_default(asked->idle_ms, c->idle_ms);
-    call->cancel = asked->cancel != nullptr ? netclient_cancel_ref(asked->cancel) : nullptr;
-    call->backoff = (struct netclient_backoff){
-        .give_up_ms = c->give_up_ms,
-        .first_pause_ms = c->first_pause_ms,
-        .max_pause_ms = c->max_pause_ms,
-        .now = call_now,
-        .jitter = c->jitter != nullptr ? call_jitter : nullptr,
-        .ctx = call,
-    };
+    struct netclient_call *call = netclient_call_new(c, req, asked->replay, asked->idle_ms, asked->cancel);
     for (;;) {
         struct netclient_transfer *answer = nullptr;
         bool sent = false;

@@ -276,4 +276,57 @@ uint64_t netclient_response_delivered(const struct netclient_response *r);
 // Frees it, closing its connection unless its body was read to its end.
 void netclient_response_free(struct netclient_response *r);
 
+// --- WebSockets ----------------------------------------------------------------------------------
+//
+// A WebSocket client (RFC 6455) on curl's, as browser-test's exec reaches the Kubernetes API's
+// exec. It opens with the client's dial and header limits, its TLS and the certificates the OS
+// trusts, and is retried only when it failed before a connection was made, as a POST is. Its
+// cancel ends the open and any wait on it; the connection is the WebSocket's own, never pooled.
+// One thread uses a WebSocket at a time.
+
+struct netclient_ws_request {
+    str url; // ws:// or wss://
+    const struct netclient_header *headers;
+    size_t header_count;
+    struct netclient_cancel *cancel;
+};
+
+// A message's kind, as its frame's opcode names it.
+enum netclient_ws_kind : uint8_t {
+    netclient_ws_none,   // no message came within the wait
+    netclient_ws_text,   //
+    netclient_ws_binary, //
+    netclient_ws_close,  // the server's close, its payload the code and reason
+    netclient_ws_ping,   // curl has answered it already
+    netclient_ws_pong,   //
+    netclient_ws_end,    // the connection ended without a close
+};
+
+struct netclient_ws;
+
+// Opens a WebSocket to req's URL. On success *out is the caller's to free with netclient_ws_free,
+// whether or not the server took the upgrade: netclient_ws_status says which (101 when it did,
+// else the server's answer, as Go's websocket dialers return it with a bad handshake). A failure
+// reads as Go's *url.Error: `Get "<url>": <reason>`.
+STATUS enum status netclient_ws_open(struct netclient_client *c, const struct netclient_ws_request *req,
+                                     struct netclient_ws **out, struct netclient_error *err);
+// The status of the server's answer to the upgrade: 101 once it is a WebSocket.
+uint16_t netclient_ws_status(const struct netclient_ws *ws);
+// The status as Go's resp.Status has it: "101 Switching Protocols", "403 Forbidden".
+str netclient_ws_status_line(const struct netclient_ws *ws);
+// A header of the server's answer, its name in any case: Sec-WebSocket-Protocol says the
+// subprotocol it chose.
+bool netclient_ws_header(const struct netclient_ws *ws, str name, str *value);
+// Sends one message of kind (text, binary, close, ping or pong) with data as its payload, whole.
+STATUS enum status netclient_ws_send(struct netclient_ws *ws, enum netclient_ws_kind kind, str data,
+                                     struct netclient_error *err);
+// Waits up to ms for the next whole message: its kind in *kind and its payload appended to out, or
+// netclient_ws_none when none came in time, or netclient_ws_end once the connection has ended.
+// A message part-way when the wait ends is kept for the next call. Fails when the connection
+// breaks or the cancel ends.
+STATUS enum status netclient_ws_recv(struct netclient_ws *ws, uint64_t ms, enum netclient_ws_kind *kind,
+                                     struct buf *out, struct netclient_error *err);
+// Closes the connection, without a close message, and frees it.
+void netclient_ws_free(struct netclient_ws *ws);
+
 #endif

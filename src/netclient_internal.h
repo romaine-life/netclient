@@ -164,6 +164,7 @@ struct netclient_prepared {
     size_t header_count, header_cap;
     bool has_body;
     struct buf body;
+    bool ws; // a WebSocket's upgrade (ws.c)
 };
 
 void netclient_prepared_init(struct netclient_prepared *p, struct allocator *a);
@@ -241,6 +242,14 @@ void netclient_tls_verify_words(struct buf *out, long flags, str host);
 STATUS enum status netclient_attempt(struct netclient_call *call, const struct netclient_prepared *req,
                                      struct netclient_transfer **out, bool *sent, struct netclient_error *err);
 void netclient_transfer_free(struct netclient_transfer *t);
+// Runs what curl can do now on t, and notes its end.
+void netclient_transfer_step(struct netclient_transfer *t);
+// Waits for t's sockets or timers, a wake from its cancel or the clock, or ms (UINT64_MAX: no bound
+// of ours).
+void netclient_transfer_wait(struct netclient_transfer *t, uint64_t ms);
+// One request's retry state, made as a round trip makes it (client.c), and freed.
+struct netclient_call *netclient_call_new(struct netclient_client *c, struct netclient_prepared *req, enum netclient_replay replay,
+                                          uint64_t idle_ms, struct netclient_cancel *cancel);
 // A header's first value.
 bool netclient_heads_get(const struct netclient_heads *h, str name, str *value);
 // Go's resp.Status: the code and the reason the server gave, or the standard one.

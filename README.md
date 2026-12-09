@@ -106,7 +106,7 @@ What a later port relies on:
   words an OS error code reads as, the certificates the OS trusts, and, on Windows, the socket
   curl connects on, opened there so a refused loopback connection fails at once as Go's dialer
   makes it. Paths and text are
-  UTF-8, UTF-16 to Windows. `src/body.c`, `src/client.c`, `src/transfer.c` and `src/url.c`, which
+  UTF-8, UTF-16 to Windows. `src/body.c`, `src/client.c`, `src/transfer.c`, `src/url.c` and `src/ws.c`, which
   read what a server sends, are marked `// house: counter`.
 
 Like Go's `http.Client`, it follows up to 10 redirects (dropping a credential on a move to
@@ -126,6 +126,17 @@ after the bytes already read; nothing ended is retried. A request's own idle lim
 (`idle_ms`) keeps a stream that may be quiet for minutes, such as a watch, from
 failing at the client's 60 seconds; Go set that on a client of its own
 ([ATT-106](https://openproject.home.romaine.life/wp/ATT-106)).
+
+**WebSockets** (`netclient_ws_open`, ORD-351), for browser-test's exec into a pod: curl's own
+client (`CURLOPT_CONNECT_ONLY` 2, `curl_ws_send` and `curl_ws_recv`) over HTTP/1.1, with the
+request's headers (a subprotocol among them) and its cancel. The open succeeds once the server
+has answered, upgrade or not: `netclient_ws_status`, `_status_line` and `_header` read the
+answer, and a send or receive on a refused upgrade fails with `websocket: bad handshake`.
+`netclient_ws_recv` waits up to its milliseconds and hands back whole messages (a message in
+several frames comes as one), `netclient_ws_close` for the server's close and `netclient_ws_end` once
+the connection has ended without one; curl answers pings
+itself. Only `ws` and `wss` URLs open. The answer to a refused upgrade has no body to read:
+curl drops it.
 
 Known differences from Go, left as they are:
 
