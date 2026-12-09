@@ -1,7 +1,7 @@
 // house: os
 // The tests' scripted server (the Rust tests.rs's Server): it reads each request on a connection
 // and runs the test's handler with the hit's number, which answers, holds, or drops the connection.
-// It listens on 127.0.0.1 and reads and writes with the OS's sockets, so this file is an OS file.
+// It listens on 127.0.0.1 (or a Unix socket) and reads and writes with the OS's sockets, so this file is an OS file.
 // Every server is stopped by its test, which joins its threads and frees what it held, so the test
 // build's leak list stays empty. A handler that waits does so on a gate the test opens.
 #ifndef NETCLIENT_TEST_SERVER_H
@@ -15,6 +15,8 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+// After winsock2.h, which it needs.
+#include <afunix.h>
 typedef SOCKET server_socket;
 typedef int server_count; // what send and recv return
 #define SERVER_NO_SOCKET INVALID_SOCKET
@@ -25,6 +27,7 @@ typedef int server_count; // what send and recv return
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 typedef int server_socket;
 typedef ssize_t server_count; // what send and recv return
@@ -318,32 +321,63 @@ static void server_accept(void *arg) {
     }
 }
 
-static struct server *server_start(server_handler *handler, void *ctx) {
+// A server answering on listener, which listens already.
+static struct server *server_listening(server_handler *handler, void *ctx, server_socket listener) {
+    struct server *srv = ALLOC_ZEROED(alloc_heap(), struct server, 1);
+    srv->handler = handler;
+    srv->ctx = ctx;
+    srv->listener = listener;
+    platform_mutex_init(&srv->lock);
+    struct error err;
+    if (platform_thread_start(server_accept, srv, 0, "test-accept", &srv->acceptor, &err) != status_ok) {
+        fault("test server: %s", err.text);
+    }
+    return srv;
+}
+
+static void server_sockets_start(void) {
 #ifdef _WIN32
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
         fault("WSAStartup failed");
     }
 #endif
-    struct server *srv = ALLOC_ZEROED(alloc_heap(), struct server, 1);
-    srv->handler = handler;
-    srv->ctx = ctx;
-    platform_mutex_init(&srv->lock);
-    srv->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+}
+
+static struct server *server_start(server_handler *handler, void *ctx) {
+    server_sockets_start();
+    server_socket listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = 0};
     at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t size = sizeof at;
-    if (srv->listener == SERVER_NO_SOCKET || bind(srv->listener, (struct sockaddr *)&at, sizeof at) != 0 ||
-        listen(srv->listener, 64) != 0 || getsockname(srv->listener, (struct sockaddr *)&at, &size) != 0) {
+    if (listener == SERVER_NO_SOCKET || bind(listener, (struct sockaddr *)&at, sizeof at) != 0 ||
+        listen(listener, 64) != 0 || getsockname(listener, (struct sockaddr *)&at, &size) != 0) {
         fault("test server: can't listen on 127.0.0.1");
     }
+    struct server *srv = server_listening(handler, ctx, listener);
     srv->port = ntohs(at.sin_port);
     snprintf(srv->addr, sizeof srv->addr, "127.0.0.1:%u", (unsigned)srv->port);
     snprintf(srv->url, sizeof srv->url, "http://%s/", srv->addr);
-    struct error err;
-    if (platform_thread_start(server_accept, srv, 0, "test-accept", &srv->acceptor, &err) != status_ok) {
-        fault("test server: %s", err.text);
+    return srv;
+}
+
+// A server on the Unix socket at path (which must not exist; the test removes it after), as
+// Docker's API listens: its URL names localhost, which only the Host header carries.
+static struct server *server_start_unix(server_handler *handler, void *ctx, const char *path) {
+    server_sockets_start();
+    server_socket listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    struct sockaddr_un at = {.sun_family = AF_UNIX};
+    if (strlen(path) >= sizeof at.sun_path) {
+        fault("test server: socket path too long: %s", path);
     }
+    memcpy(at.sun_path, path, strlen(path));
+    if (listener == SERVER_NO_SOCKET || bind(listener, (struct sockaddr *)&at, (socklen_t)sizeof at) != 0 ||
+        listen(listener, 64) != 0) {
+        fault("test server: can't listen on %s", path);
+    }
+    struct server *srv = server_listening(handler, ctx, listener);
+    snprintf(srv->addr, sizeof srv->addr, "localhost");
+    snprintf(srv->url, sizeof srv->url, "http://localhost/");
     return srv;
 }
 

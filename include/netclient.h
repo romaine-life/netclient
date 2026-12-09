@@ -192,6 +192,10 @@ struct netclient_options {
     // TLSClientConfig.RootCAs: a server of one's own, the home cluster's API under its own CA.
     // Empty for the OS's. Copied; the caller's may go once the client is made.
     str roots_pem;
+    // The Unix socket every request connects to in place of its URL's host and port, as Go's
+    // transport with a DialContext that dials "unix": Docker's API on /var/run/docker.sock. The
+    // URL still names the host its Host header carries. Empty for TCP. Copied, as roots_pem.
+    str unix_socket;
 };
 
 struct netclient_client;

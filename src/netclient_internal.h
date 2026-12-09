@@ -114,6 +114,8 @@ struct netclient_client {
     // The certificates trusted in place of the OS's (PEM, with its terminating zero), when given.
     struct buf roots;
     bool has_roots;
+    struct buf unix_socket; // NUL-terminated, when has_unix_socket
+    bool has_unix_socket;
     struct netclient_clock *clock;
     uint64_t (*jitter)(void *ctx, uint64_t pause_ms); // none: between half and all of a pause
     void *jitter_ctx;

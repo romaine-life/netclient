@@ -82,7 +82,9 @@ What a later port relies on:
   `Idempotent`, `netclient_replay_never` its `NoReplay`), `cancel` (Go's request context) and
   `idle_ms` (its own idle limit). `redirects = netclient_redirects_never` is Go's
   `CheckRedirect` returning `ErrUseLastResponse`. `roots_pem` is the transport's
-  `TLSClientConfig.RootCAs`: certificates trusted in place of the OS's.
+  `TLSClientConfig.RootCAs`: certificates trusted in place of the OS's. `unix_socket` is a transport
+  whose `DialContext` dials "unix": every request goes to that socket (Docker's API), the URL's host
+  only its `Host` header.
 - **Cancels** (`struct netclient_cancel`) are Go's contexts: `netclient_cancel_new`,
   `_with_timeout`, `_child`, `_child_with_timeout`, `netclient_cancel_cancel`, and
   `netclient_cancel_ended` for `ctx.Err()`. They are counted: each holder takes a reference and

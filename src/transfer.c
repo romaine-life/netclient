@@ -344,6 +344,10 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
 #ifdef _WIN32
     SET(CURLOPT_OPENSOCKETFUNCTION, netclient_os_open_socket);
 #endif
+    // A Unix socket in place of the URL's host and port (curl copies the path).
+    if (c->has_unix_socket) {
+        SET(CURLOPT_UNIX_SOCKET_PATH, c->unix_socket.ptr);
+    }
     // The certificates: the client's own, a test's, or what the OS trusts.
     if (c->has_roots) {
         struct curl_blob blob = {.data = c->roots.ptr, .len = c->roots.len, .flags = CURL_BLOB_COPY};

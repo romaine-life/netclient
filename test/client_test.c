@@ -4,6 +4,7 @@
 #include "helpers.h"
 #include "server.h"
 
+#include <platform/core.h>
 #include <zlib.h>
 
 #include <string.h>
@@ -927,4 +928,51 @@ TEST(a_requests_idle_limit_replaces_the_clients) {
     logged_finish(&log);
     fake_finish(&clock);
     gate_finish(&s.gate);
+}
+
+// --- A client given a Unix socket sends every request there, as Docker's API is read on the NAS
+// (homesvc, ORD-390); the URL's host is only its Host header.
+
+TEST(a_unix_socket_in_place_of_the_host) {
+    struct buf path;
+    buf_init(&path, alloc_heap());
+    struct buf dir;
+    buf_init(&dir, alloc_heap());
+    platform_temp_dir(&dir);
+    char name[64];
+    snprintf(name, sizeof name, "netclient-%lld.sock", (long long)platform_unix_ns());
+    platform_path_join(&path, buf_str(&dir), str_from(name));
+    buf_drop(&dir);
+    buf_put_byte(&path, 0);
+    struct server *srv = server_start_unix(ok, nullptr, path.ptr);
+    str socket = {path.ptr, path.len - 1};
+    struct netclient_client *c = netclient_client_new(&(struct netclient_options){.no_retry = true, .unix_socket = socket});
+    for (int i = 0; i < 2; i++) {
+        struct netclient_response *r = nullptr;
+        struct netclient_error err;
+        CHECK(said_ok(netclient_get(c, STR("http://localhost/v1.41/containers/json?all=1"), &r, &err), &err));
+        struct buf body;
+        buf_init(&body, alloc_heap());
+        EXPECT_STR_EQ(body_of(r, &body), STR("ok"));
+        buf_drop(&body);
+        netclient_response_free(r);
+    }
+    EXPECT_EQ(server_hits(srv), 2);
+    EXPECT_EQ(server_conns(srv), 1);
+    struct seen first = server_seen(srv, 0);
+    EXPECT_STR_EQ(buf_str(&first.target), STR("/v1.41/containers/json?all=1"));
+    EXPECT_STR_EQ(seen_header(&first, "Host"), STR("localhost"));
+    server_stop(srv);
+    netclient_client_free(c);
+
+    // Once nothing listens there, the call fails as a dial does.
+    struct error gone;
+    CHECK(platform_file_remove(socket, &gone) == status_ok);
+    c = netclient_client_new(&(struct netclient_options){.no_retry = true, .unix_socket = socket});
+    struct netclient_response *r = nullptr;
+    struct netclient_error err;
+    EXPECT(netclient_get(c, STR("http://localhost/_ping"), &r, &err) == status_failed);
+    EXPECT(!err.timeout);
+    netclient_client_free(c);
+    buf_drop(&path);
 }
