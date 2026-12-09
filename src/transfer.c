@@ -287,6 +287,14 @@ void netclient_test_roots(str pem) {
     }
 }
 
+bool netclient_test_roots_get(str *pem) {
+    if (!test_roots_set) {
+        return false;
+    }
+    *pem = buf_str(&test_roots);
+    return true;
+}
+
 // The transfer's settings, as Go's transport sends the request.
 STATUS static enum status transfer_setup(struct netclient_transfer *t, const struct netclient_prepared *req, struct netclient_error *err) {
     struct netclient_client *c = t->call->client;

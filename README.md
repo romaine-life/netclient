@@ -138,6 +138,19 @@ the connection has ended without one; curl answers pings
 itself. Only `ws` and `wss` URLs open. The answer to a refused upgrade has no body to read:
 curl drops it.
 
+**A TLS stream** (`netclient_tls_open`, ORD-392), for protocols that aren't HTTP: tuimail's
+IMAP, POP3 and SMTP, and its own HTTP requests over its own connections. mbedTLS's client on a
+`platform_stream` the caller dialed (`platform_tcp_dial`), from its start or after a protocol's
+STARTTLS: TLS 1.2 or 1.3, the server's certificate and name checked against the OS's roots (the
+same as curl's requests use, or a test's) and the caller's own PEM certificates
+(`netclient_tls_trust_new`), which are trusted as roots and, presented byte for byte as the
+server's own, accepted whatever their name (pinned: Proton Mail Bridge and the like make their
+own). The handshake, each read and each write wait no longer than the caller says; a failure says
+why (`enum netclient_tls_failure`: timed out, dropped, the socket, the certificate in Go's words,
+or TLS otherwise). A read sees the end at the server's close_notify or the connection's close
+without one, as some servers close; nothing sends a close_notify, as the Rust's dropped stream
+didn't. `test/tls_test.c` checks it against a local mbedTLS server.
+
 Known differences from Go, left as they are:
 
 - A certificate for another host reads `x509: certificate is not valid for <host>`, where Go
