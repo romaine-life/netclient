@@ -310,7 +310,13 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     SET(CURLOPT_NOSIGNAL, 1L);
     // No proxy: curl is built without one, as the Rust read none from the environment.
     SET(CURLOPT_CONNECTTIMEOUT_MS, (long)c->dial_ms);
-    SET(CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+    // A WebSocket's upgrade is HTTP/1.1, and its connection stays the WebSocket's (ws.c).
+    if (req->ws) {
+        SET(CURLOPT_CONNECT_ONLY, 2L);
+        SET(CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
+    } else {
+        SET(CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+    }
     // Go's dialer starts the other address family 300 ms after the first.
     SET(CURLOPT_HAPPY_EYEBALLS_TIMEOUT_MS, 300L);
     // Keep-alive probes every 30 s, as Go's dialer sets them.
@@ -392,8 +398,8 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     if (post_fields && !netclient_prepared_has(req, STR("Content-Type"))) {
         t->list = list_raw(t->list, t->a, STR("Content-Type:"));
     }
-    t->gzip_asked = !netclient_prepared_has(req, STR("Accept-Encoding")) && !netclient_prepared_has(req, STR("Range")) &&
-                    !str_eq(method, STR("HEAD"));
+    t->gzip_asked = !req->ws && !netclient_prepared_has(req, STR("Accept-Encoding")) &&
+                    !netclient_prepared_has(req, STR("Range")) && !str_eq(method, STR("HEAD"));
     if (t->gzip_asked) {
         t->list = list_raw(t->list, t->a, STR("Accept-Encoding: gzip"));
     }
@@ -408,7 +414,7 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
 }
 
 // Runs what curl can do now, and notes the transfer's end.
-static void transfer_step(struct netclient_transfer *t) {
+void netclient_transfer_step(struct netclient_transfer *t) {
     int running = 0;
     platform_mutex_lock(&t->call->client->curl_lock);
     (void)curl_multi_perform(t->multi, &running);
@@ -425,7 +431,7 @@ static void transfer_step(struct netclient_transfer *t) {
 
 // Waits for curl's sockets or timers, a wake from the cancel or the clock, or ms (UINT64_MAX: no
 // bound of ours).
-static void transfer_wait(struct netclient_transfer *t, uint64_t ms) {
+void netclient_transfer_wait(struct netclient_transfer *t, uint64_t ms) {
     uint64_t now = netclient_now_ms();
     if (t->call->cancel != nullptr) {
         uint64_t deadline = netclient_cancel_deadline(t->call->cancel);
@@ -500,7 +506,7 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
                 return status_failed;
             }
         }
-        transfer_step(t);
+        netclient_transfer_step(t);
         if (t->heads_done) {
             *sent = true;
             *out = t;
@@ -522,7 +528,7 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
             netclient_transfer_free(t);
             return status_failed;
         }
-        transfer_wait(t, header_deadline != 0 ? header_deadline - now : UINT64_MAX);
+        netclient_transfer_wait(t, header_deadline != 0 ? header_deadline - now : UINT64_MAX);
     }
 }
 
@@ -566,7 +572,7 @@ STATUS enum status netclient_transfer_read(struct netclient_transfer *t, char *b
                 return status_failed;
             }
         }
-        transfer_step(t);
+        netclient_transfer_step(t);
         if (t->pending_at < t->pending.len || t->done) {
             continue;
         }
@@ -575,6 +581,6 @@ STATUS enum status netclient_transfer_read(struct netclient_transfer *t, char *b
             uint64_t now = clock->now(clock);
             wait = *deadline > now ? *deadline - now : 0;
         }
-        transfer_wait(t, wait);
+        netclient_transfer_wait(t, wait);
     }
 }
