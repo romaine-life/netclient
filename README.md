@@ -81,7 +81,8 @@ What a later port relies on:
   carries its method, URL, headers, body, `replay` (`netclient_replay_idempotent` is Go's
   `Idempotent`, `netclient_replay_never` its `NoReplay`), `cancel` (Go's request context) and
   `idle_ms` (its own idle limit). `redirects = netclient_redirects_never` is Go's
-  `CheckRedirect` returning `ErrUseLastResponse`.
+  `CheckRedirect` returning `ErrUseLastResponse`. `roots_pem` is the transport's
+  `TLSClientConfig.RootCAs`: certificates trusted in place of the OS's.
 - **Cancels** (`struct netclient_cancel`) are Go's contexts: `netclient_cancel_new`,
   `_with_timeout`, `_child`, `_child_with_timeout`, `netclient_cancel_cancel`, and
   `netclient_cancel_ended` for `ctx.Err()`. They are counted: each holder takes a reference and

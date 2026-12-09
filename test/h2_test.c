@@ -670,6 +670,33 @@ TEST(h2_when_the_server_picks_it) {
     server_stop(s);
 }
 
+// A client given roots trusts them in place of the OS's, which don't hold the test's certificate.
+TEST(roots_of_its_own_in_place_of_the_systems) {
+    struct server *s = server_start(h2_and_http1);
+    netclient_test_roots(STR("")); // the OS's, unless a client says otherwise
+    struct netclient_options o = {.no_retry = true, .roots_pem = {cert_pem, sizeof cert_pem - 1}};
+    struct netclient_client *own = netclient_client_new(&o);
+    struct netclient_client *os = client();
+    struct buf url, got;
+    buf_init(&url, alloc_heap());
+    buf_init(&got, alloc_heap());
+    buf_format(&url, "https://localhost:%u/r", s->port);
+    CHECK(call(own, "GET", &url, nullptr, &got));
+    EXPECT_STR_EQ(buf_str(&got), STR("GET"));
+
+    struct netclient_request req = {.url = buf_str(&url)};
+    struct netclient_response *r = nullptr;
+    struct netclient_error err;
+    CHECK(netclient_send(os, &req, &r, &err) == status_failed);
+    EXPECT_CONTAINS(netclient_error_text(&err), "certificate");
+
+    buf_drop(&url);
+    buf_drop(&got);
+    netclient_client_free(os);
+    netclient_client_free(own);
+    server_stop(s);
+}
+
 TEST(http1_when_the_server_offers_only_that) {
     struct netclient_client *c = client();
     struct server *s = server_start(http1_only);
