@@ -4,7 +4,7 @@
 #include "../src/netclient_internal.h"
 
 #include <ammon_test.h>
-#include <zlib.h>
+#include <zlib_world.h>
 
 // mbedTLS's header read as it is built (the world's list): its calloc and free set at run time.
 #define MBEDTLS_PLATFORM_MEMORY
@@ -137,7 +137,7 @@ TEST(content_range_start) {
 static const char *inflate_says(const char *bytes, size_t n) {
     static char msg[64];
     z_stream z = {0};
-    netclient_zlib_memory(&z, alloc_heap());
+    zlib_world_memory(&z, alloc_heap());
     if (inflateInit2(&z, 16 + MAX_WBITS) != Z_OK) {
         return "inflateInit2 failed";
     }
@@ -239,7 +239,7 @@ TEST(outside_libraries_allocate_from_base) {
     EXPECT_EQ(alloc_live(), before);
 
     z_stream z = {0};
-    netclient_zlib_memory(&z, alloc_heap());
+    zlib_world_memory(&z, alloc_heap());
     CHECK(inflateInit2(&z, 16 + MAX_WBITS) == Z_OK);
     EXPECT(alloc_live() > before);
     inflateEnd(&z);

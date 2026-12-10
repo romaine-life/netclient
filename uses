@@ -1,12 +1,14 @@
 # What ix/netclient builds against (pipeline-templates suites/c/uses.mjs): the world's components,
 # and the outside libraries the world's list pins (ix/ix release/outside.pin). curl for HTTP/1.1 and
-# HTTP/2, mbedTLS for TLS (src/tls_threads.c hands it platform's threads), zlib to unpack a gzip
-# answer, and nghttp2, which curl uses and test/h2_test.c's server speaks.
+# HTTP/2, mbedTLS for TLS (src/tls_threads.c hands it platform's threads), zlib (through
+# zlib-world, which hands it base's allocator) to unpack a gzip answer, and nghttp2, which curl
+# uses and test/h2_test.c's server speaks.
 ix/base
 ix/platform
 # platform's core.h names logline's levels (enum logline_level) in its log calls, so netclient
 # reads logline's header through it.
 ix/logline
+ix/zlib-world
 curl
 mbedtls
 nghttp2

@@ -9,7 +9,6 @@
 
 // curl is linked in (the world's list); its functions' dllimport on Windows lld resolves to them.
 #include <curl/curl.h>
-#include <zlib.h>
 
 #define NETCLIENT_S(s) (int)(s).len, (s).ptr
 
@@ -87,8 +86,6 @@ extern const char netclient_read_op[], netclient_write_op[], netclient_connect_o
 // mbedTLS's threads as platform's, then curl's global state. A test that uses mbedTLS or curl
 // itself calls it first.
 void netclient_outside_start(void);
-// A zlib stream's memory from a, set before inflateInit2.
-void netclient_zlib_memory(z_stream *z, struct allocator *a);
 
 // --- TLS and sockets (os.c, tls_threads.c) --------------------------------------------------------
 
