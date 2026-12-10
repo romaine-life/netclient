@@ -100,7 +100,11 @@ void netclient_tls_start(void);
 bool netclient_os_roots(struct curl_blob *blob, const char **path, struct error *err);
 // Windows: a socket that to a loopback address doesn't send its SYN again after a refusal, so a
 // closed local port fails at once (Go's dialer); elsewhere curl's own.
+// clientp is the transfer: for a client whose socket is a named pipe, the pipe's relayed stream,
+// or CURL_SOCKET_BAD with why in the transfer's pipe_err.
 curl_socket_t netclient_os_open_socket(void *clientp, curlsocktype purpose, struct curl_sockaddr *address);
+// Windows: the pipe's stream is connected already; any other socket is curl's to connect.
+int netclient_os_socket_connected(void *clientp, curl_socket_t s, curlsocktype purpose);
 
 // --- The client -----------------------------------------------------------------------------------
 
@@ -116,6 +120,11 @@ struct netclient_client {
     bool has_roots;
     struct buf unix_socket; // NUL-terminated, when has_unix_socket
     bool has_unix_socket;
+    // Windows: unix_socket is a named pipe (tailscaled's LocalAPI, ORD-510), each connection the
+    // loopback stream platform_local_socket_connect relays it to. curl is pointed at 127.0.0.1
+    // (connect_to) so it looks up no name, and takes the stream as already connected.
+    bool local_pipe;
+    struct curl_slist *connect_to;
     struct netclient_clock *clock;
     uint64_t (*jitter)(void *ctx, uint64_t pause_ms); // none: between half and all of a pause
     void *jitter_ctx;
@@ -218,6 +227,9 @@ struct netclient_transfer {
     CURLU *url;
     struct curl_slist *list;
     char errbuf[CURL_ERROR_SIZE];
+    // Why a named pipe didn't open (platform's words), for the dial's fault.
+    struct error pipe_err;
+    bool pipe_failed;
     // What curl delivered: the status, the reason, the headers, and the body not yet read.
     uint16_t status;
     struct buf reason;

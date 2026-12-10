@@ -341,11 +341,19 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     SET(CURLOPT_WRITEDATA, t);
     SET(CURLOPT_PREREQFUNCTION, netclient_tls_prerequest);
     SET(CURLOPT_PREREQDATA, t);
+    t->pipe_failed = false;
 #ifdef _WIN32
     SET(CURLOPT_OPENSOCKETFUNCTION, netclient_os_open_socket);
+    SET(CURLOPT_OPENSOCKETDATA, t);
+    // A named pipe in place of the URL's host and port: platform's relayed stream (os.c).
+    if (c->local_pipe) {
+        SET(CURLOPT_CONNECT_TO, c->connect_to);
+        SET(CURLOPT_SOCKOPTFUNCTION, netclient_os_socket_connected);
+        SET(CURLOPT_SOCKOPTDATA, t);
+    } else
 #endif
-    // A Unix socket in place of the URL's host and port (curl copies the path).
     if (c->has_unix_socket) {
+        // A Unix socket in place of the URL's host and port (curl copies the path).
         SET(CURLOPT_UNIX_SOCKET_PATH, c->unix_socket.ptr);
     }
     // The certificates: the client's own, a test's, or what the OS trusts.

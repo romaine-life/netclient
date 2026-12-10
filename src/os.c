@@ -139,7 +139,16 @@ static bool os_loopback(const struct curl_sockaddr *address) {
 }
 
 curl_socket_t netclient_os_open_socket(void *clientp, curlsocktype purpose, struct curl_sockaddr *address) {
-    (void)clientp;
+    struct netclient_transfer *t = clientp;
+    if (t != nullptr && t->call->client->local_pipe && purpose == CURLSOCKTYPE_IPCXN) {
+        const struct buf *path = &t->call->client->unix_socket;
+        struct platform_stream stream;
+        if (platform_local_socket_connect((str){path->ptr, path->len - 1}, &stream, &t->pipe_err) != status_ok) {
+            t->pipe_failed = true;
+            return CURL_SOCKET_BAD;
+        }
+        return (curl_socket_t)stream.socket;
+    }
     SOCKET s = socket(address->family, address->socktype, address->protocol);
     if (s != INVALID_SOCKET && purpose == CURLSOCKTYPE_IPCXN && os_loopback(address)) {
         struct os_initial_rto params = {.rtt = 0xFFFF, .max_syn_retransmissions = 0xFE};
@@ -148,6 +157,13 @@ curl_socket_t netclient_os_open_socket(void *clientp, curlsocktype purpose, stru
         (void)WSAIoctl(s, OS_SIO_TCP_INITIAL_RTO, &params, sizeof params, nullptr, 0, &out, nullptr, nullptr);
     }
     return s;
+}
+
+int netclient_os_socket_connected(void *clientp, curl_socket_t s, curlsocktype purpose) {
+    (void)s;
+    (void)purpose;
+    const struct netclient_transfer *t = clientp;
+    return t != nullptr && t->call->client->local_pipe ? CURL_SOCKOPT_ALREADY_CONNECTED : CURL_SOCKOPT_OK;
 }
 
 #else

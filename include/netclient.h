@@ -194,7 +194,10 @@ struct netclient_options {
     str roots_pem;
     // The Unix socket every request connects to in place of its URL's host and port, as Go's
     // transport with a DialContext that dials "unix": Docker's API on /var/run/docker.sock. The
-    // URL still names the host its Host header carries. Empty for TCP. Copied, as roots_pem.
+    // URL still names the host its Host header carries. Empty for TCP. Copied, as roots_pem. On
+    // Windows a named pipe's path (\\.\pipe\...) is that pipe, as tailscaled's LocalAPI is read
+    // (romaine-auth, ORD-510): each connection is platform_local_socket_connect's stream, and a pipe
+    // that won't open fails as a dial, "open <path>: <the OS's words>".
     str unix_socket;
 };
 

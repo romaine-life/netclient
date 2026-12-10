@@ -332,7 +332,10 @@ void netclient_transfer_fault(struct netclient_transfer *t, CURLcode code, bool 
     const char *said = t->errbuf[0] != '\0' ? t->errbuf : curl_easy_strerror(code);
     bool peer_known = peer_ip != nullptr && peer_ip[0] != '\0';
     // curl's codes are many and outside ours: the ones Go has words for, then curl's own.
-    if (code == CURLE_COULDNT_RESOLVE_HOST) {
+    if (t->pipe_failed && code == CURLE_COULDNT_CONNECT) {
+        // As Go's os error for a pipe that wouldn't open.
+        netclient_fault(err, netclient_fault_dial, "open %s: %s", t->call->client->unix_socket.ptr, t->pipe_err.text);
+    } else if (code == CURLE_COULDNT_RESOLVE_HOST) {
         netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: no such host", NETCLIENT_S(buf_str(&host)));
     } else if (code == CURLE_COULDNT_CONNECT) {
         dialed(&ends, t->url, peer_ip, peer_port, buf_str(&host));
