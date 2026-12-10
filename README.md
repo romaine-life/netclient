@@ -101,7 +101,8 @@ What a later port relies on:
   `MBEDTLS_THREADING_ALT`: `src/tls_threads.c` hands it ix/platform's mutexes and condition
   variables. Their memory comes from ix/base's allocator (kb c-world-memory-model):
   `src/outside_memory.c` wires curl's (and so nghttp2's under it), mbedTLS's (built with
-  `MBEDTLS_PLATFORM_MEMORY`) and zlib's streams' hooks to base's C library's shape
+  `MBEDTLS_PLATFORM_MEMORY`) to base's C library's shape, and ix/zlib-world sets zlib's streams'
+  hooks the same way
   (`alloc_c_malloc` and the rest, ix/base#6), so a test build's leak report counts them too; `netclient_outside_start` wires
   them once per process, before the first client. On Windows the trusted roots are the ROOT store's certificates, handed to curl as one
   PEM bundle; on Linux, the first of the distributions' bundles that Go's crypto/x509 looks for.
