@@ -3,8 +3,9 @@
 // redirects as Go's client does.
 #include "netclient_internal.h"
 
-#include <stdio.h>
 #include <stdlib.h>
+
+#include <platform/tty.h>
 #include <string.h>
 
 void netclient_log(struct netclient_client *c, str line) {
@@ -12,7 +13,15 @@ void netclient_log(struct netclient_client *c, str line) {
         c->log(c->log_ctx, line);
         return;
     }
-    fprintf(stderr, "%.*s\n", NETCLIENT_S(line));
+    // No logger: the line on stderr, through platform, which writes it to the stream the command's
+    // starter handed the thread, or the process's own (kb c-world-shell-children-and-move).
+    struct buf text;
+    buf_init(&text, alloc_heap());
+    buf_put(&text, line);
+    buf_put_byte(&text, '\n');
+    struct error ignored;
+    (void)platform_stderr_write(buf_str(&text), &ignored);
+    buf_drop(&text);
 }
 
 static void share_lock(CURL *handle, curl_lock_data data, curl_lock_access access, void *userptr) {
