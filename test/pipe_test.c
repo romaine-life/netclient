@@ -22,11 +22,13 @@
 // a stream, two lines, and closed. What each asked is kept. The pipe the next client dials is made
 // before that client can dial it (next): first by the test, then before each answer, so a busy PC
 // never finds no pipe there (ORD-1066).
+enum { pipe_daemon_most = 2 };
+
 struct pipe_daemon {
     wchar_t name[96];
     int want;
     bool stream;
-    char asked[2][512];
+    char asked[pipe_daemon_most][512];
     int served;
     HANDLE next;
 };
@@ -38,7 +40,7 @@ static HANDLE pipe_instance(const struct pipe_daemon *d) {
 
 static void pipe_daemon_run(void *arg) {
     struct pipe_daemon *d = arg;
-    for (int i = 0; i < d->want; i++) {
+    for (int i = 0; i < d->want && i < pipe_daemon_most; i++) {
         HANDLE h = d->next;
         d->next = INVALID_HANDLE_VALUE;
         if (h == INVALID_HANDLE_VALUE) {
