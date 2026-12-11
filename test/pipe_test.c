@@ -19,20 +19,30 @@
 #define PIPE_NAME "\\\\.\\pipe\\netclient-test-"
 
 // The daemon: `want` connections in turn, each read to the end of its head, answered "ok" or, for
-// a stream, two lines, and closed. What each asked is kept.
+// a stream, two lines, and closed. What each asked is kept. The pipe the next client dials is made
+// before that client can dial it (next): first by the test, then before each answer, so a busy PC
+// never finds no pipe there (ORD-1066).
+enum { pipe_daemon_most = 2 };
+
 struct pipe_daemon {
     wchar_t name[96];
     int want;
     bool stream;
-    char asked[2][512];
+    char asked[pipe_daemon_most][512];
     int served;
+    HANDLE next;
 };
+
+static HANDLE pipe_instance(const struct pipe_daemon *d) {
+    return CreateNamedPipeW(d->name, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                            PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, nullptr);
+}
 
 static void pipe_daemon_run(void *arg) {
     struct pipe_daemon *d = arg;
-    for (int i = 0; i < d->want; i++) {
-        HANDLE h = CreateNamedPipeW(d->name, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                                    PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, nullptr);
+    for (int i = 0; i < d->want && i < pipe_daemon_most; i++) {
+        HANDLE h = d->next;
+        d->next = INVALID_HANDLE_VALUE;
         if (h == INVALID_HANDLE_VALUE) {
             return;
         }
@@ -48,6 +58,9 @@ static void pipe_daemon_run(void *arg) {
             len += n;
             head[len] = 0;
         }
+        if (i + 1 < d->want) {
+            d->next = pipe_instance(d);
+        }
         const char *answer =
             d->stream ? "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"State\":2}\n{\"State\":6}\n"
                       : "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
@@ -62,7 +75,7 @@ static void pipe_daemon_run(void *arg) {
 TEST(a_named_pipe_in_place_of_the_host) {
     char name[96];
     (void)snprintf(name, sizeof name, PIPE_NAME "%lld", (long long)platform_unix_ns());
-    struct pipe_daemon d = {.want = 2};
+    struct pipe_daemon d = {.want = 2, .next = INVALID_HANDLE_VALUE};
     (void)MultiByteToWideChar(CP_UTF8, 0, name, -1, d.name, 96);
     struct netclient_client *c =
         netclient_client_new(&(struct netclient_options){.no_retry = true, .unix_socket = str_from(name)});
@@ -77,6 +90,8 @@ TEST(a_named_pipe_in_place_of_the_host) {
 
     struct platform_thread *t;
     struct error why;
+    d.next = pipe_instance(&d);
+    CHECK(d.next != INVALID_HANDLE_VALUE);
     CHECK(platform_thread_start(pipe_daemon_run, &d, 0, "pipe-daemon", &t, &why) == status_ok);
     for (int i = 0; i < 2; i++) {
         CHECK(netclient_get(c, STR("http://local-tailscaled.sock/localapi/v0/status?peers=false"), &r, &err) ==
@@ -97,6 +112,8 @@ TEST(a_named_pipe_in_place_of_the_host) {
     // A stream read to its end, as the IPN bus is, and the pipe let go after it.
     d = (struct pipe_daemon){.want = 1, .stream = true};
     (void)MultiByteToWideChar(CP_UTF8, 0, name, -1, d.name, 96);
+    d.next = pipe_instance(&d);
+    CHECK(d.next != INVALID_HANDLE_VALUE);
     CHECK(platform_thread_start(pipe_daemon_run, &d, 0, "pipe-daemon", &t, &why) == status_ok);
     CHECK(netclient_get(c, STR("http://local-tailscaled.sock/localapi/v0/watch-ipn-bus?mask=18"), &r, &err) ==
           status_ok);
