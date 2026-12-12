@@ -864,17 +864,28 @@ TEST(cancel_ends_a_body_read) {
     gate_finish(&s.gate);
 }
 
+// The retry line logged, then the request cancelled: the cancel lands as the pause begins, with
+// no timer to race the first request (world batch 30, ORD-1144).
+struct cancel_on_log {
+    struct logged log;
+    struct netclient_cancel *cancel;
+};
+
+static void cancel_on_log_line(void *ctx, str line) {
+    struct cancel_on_log *l = ctx;
+    logged_line(&l->log, line);
+    netclient_cancel_cancel(l->cancel);
+}
+
 // A cancel ends a retry's pause, which Go's context ends at once.
 TEST(cancel_ends_a_retry_pause) {
     struct server *srv = server_start(always_busy, nullptr);
-    struct logged log;
-    logged_init(&log);
-    struct netclient_options o = {.first_pause_ms = 60'000, .log = logged_line, .log_ctx = &log};
+    struct cancel_on_log log;
+    logged_init(&log.log);
+    log.cancel = netclient_cancel_new();
+    struct netclient_cancel *cancel = log.cancel;
+    struct netclient_options o = {.first_pause_ms = 60'000, .log = cancel_on_log_line, .log_ctx = &log};
     struct netclient_client *c = netclient_client_timed(&o, nullptr, no_jitter, nullptr);
-    struct netclient_cancel *cancel = netclient_cancel_new();
-    struct platform_thread *t = nullptr;
-    struct error terr;
-    CHECK(platform_thread_start(cancel_later, cancel, 0, "cancel", &t, &terr) == status_ok);
     struct netclient_request req = {.method = STR("GET"), .url = str_from(srv->url), .cancel = cancel};
     struct netclient_response *r = nullptr;
     struct netclient_error err;
@@ -883,14 +894,13 @@ TEST(cancel_ends_a_retry_pause) {
     struct buf want;
     buf_init(&want, alloc_heap());
     buf_format(&want, "slow link to %s: 503 Service Unavailable, retrying (1) in 1m0s", srv->addr);
-    EXPECT_STR_EQ(buf_str(&log.lines), buf_str(&want));
+    EXPECT_STR_EQ(buf_str(&log.log.lines), buf_str(&want));
     EXPECT_EQ(server_hits(srv), 1);
-    platform_thread_join(t);
     buf_drop(&want);
     netclient_cancel_unref(cancel);
     server_stop(srv);
     netclient_client_free(c);
-    logged_finish(&log);
+    logged_finish(&log.log);
 }
 
 // --- A request's idle limit takes the client's place, for its body alone.
