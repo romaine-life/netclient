@@ -67,7 +67,7 @@ void netclient_outside_start(void) {
         // base registers its report at the first grab, and atexit runs the last registered first:
         // one grab before registering makes the cleanup run before the report.
         alloc_drop(alloc_heap(), alloc_grab(alloc_heap(), 1, 1, 1, ALLOC_SITE), 1, 1, 1, ALLOC_SITE);
-        (void)atexit(outside_end); // NOLINT(cert-env32-c): a free at exit, nothing more
+        (void)atexit(outside_end); // a free at exit, nothing more
 #endif
         started = true;
     }
