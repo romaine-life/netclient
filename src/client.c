@@ -166,7 +166,7 @@ struct netclient_client *netclient_shared(void) {
         shared = netclient_client_new(nullptr);
 #ifdef AMMON_TEST
         shared_client = shared;
-        (void)atexit(shared_end); // NOLINT(cert-env32-c): a free at exit, nothing more
+        (void)atexit(shared_end); // a free at exit, nothing more
 #endif
     }
     platform_mutex_unlock(&lock);
