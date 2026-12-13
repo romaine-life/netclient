@@ -95,6 +95,20 @@ void netclient_tls_start(void);
 // How curl reaches the OS's trusted roots: on Windows a PEM bundle of the ROOT store (blob), on
 // Linux the distribution's bundle file (path). Made once per process. False with the reason in err.
 bool netclient_os_roots(struct curl_blob *blob, const char **path, struct error *err);
+#ifdef _WIN32
+// How the bundle's roots were opened on Windows: the machine's ROOT store read-only (so a service's
+// virtual account can read it, ORD-1171), then the user's roots the machine lacks, if the account
+// has a store of its own (user_error is why not).
+struct netclient_os_roots_how {
+    bool machine_store;
+    bool writable;
+    size_t machine_roots;
+    size_t user_roots;
+    long user_error;
+};
+// After netclient_os_roots has made the bundle.
+void netclient_os_roots_opened(struct netclient_os_roots_how *out);
+#endif
 // Windows: a socket that to a loopback address doesn't send its SYN again after a refusal, so a
 // closed local port fails at once (Go's dialer); elsewhere curl's own.
 // clientp is the transfer: for a client whose socket is a named pipe, the pipe's relayed stream,

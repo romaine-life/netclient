@@ -47,10 +47,12 @@ bool netclient_os_timeout(long code) {
     return code == WSAETIMEDOUT || code == WSAEWOULDBLOCK;
 }
 
-// The ROOT store's certificates as one PEM bundle, made once and kept for the process.
+// The ROOT stores' certificates as one PEM bundle, made once and kept for the process, and how
+// they were opened.
 static struct platform_mutex os_roots_lock = PLATFORM_MUTEX_INIT;
 static struct buf os_roots_pem;
 static bool os_roots_made;
+static struct netclient_os_roots_how os_roots_how;
 
 static void os_roots_free(void) {
     buf_drop(&os_roots_pem);
@@ -81,28 +83,70 @@ static void os_base64(struct buf *out, const unsigned char *data, size_t len) {
     }
 }
 
+// The ROOT system store at location, read-only, and only if it is there. CertOpenStore without
+// CERT_STORE_READONLY_FLAG creates a registry store's keys with KEY_ALL_ACCESS, which a service's
+// virtual account (NT SERVICE\<name>) is refused ("Access is denied", ORD-1171), as
+// CertOpenSystemStore did; read-only it opens the keys with KEY_READ, which the machine's store
+// grants BUILTIN\Users.
+static HCERTSTORE os_roots_open(DWORD location) {
+    return CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                         location | CERT_STORE_READONLY_FLAG | CERT_STORE_OPEN_EXISTING_FLAG, L"ROOT");
+}
+
+static void os_roots_put(PCCERT_CONTEXT cert) {
+    buf_put(&os_roots_pem, STR("-----BEGIN CERTIFICATE-----\n"));
+    os_base64(&os_roots_pem, cert->pbCertEncoded, cert->cbCertEncoded);
+    buf_put(&os_roots_pem, STR("-----END CERTIFICATE-----\n"));
+}
+
 bool netclient_os_roots(struct curl_blob *blob, const char **path, struct error *err) {
     *path = nullptr;
     platform_mutex_lock(&os_roots_lock);
     if (!os_roots_made) {
-        HCERTSTORE store = CertOpenSystemStoreW(0, L"ROOT");
-        if (store == nullptr) {
+        // The machine's roots, which every account may read, a service's included.
+        HCERTSTORE machine = os_roots_open(CERT_SYSTEM_STORE_LOCAL_MACHINE);
+        if (machine == nullptr) {
+            long code = (long)GetLastError();
             platform_mutex_unlock(&os_roots_lock);
             struct buf words;
             buf_init(&words, alloc_heap());
-            netclient_os_reason(&words, (long)GetLastError());
-            error_set(err, "the ROOT store won't open: %.*s", NETCLIENT_S(buf_str(&words)));
+            netclient_os_reason(&words, code);
+            error_set(err, "the machine's ROOT store won't open: %.*s", NETCLIENT_S(buf_str(&words)));
             buf_drop(&words);
             return false;
         }
+        os_roots_how = (struct netclient_os_roots_how){};
+        DWORD state = 0;
+        DWORD size = sizeof state;
+        if (CertGetStoreProperty(machine, CERT_ACCESS_STATE_PROP_ID, &state, &size)) {
+            os_roots_how.machine_store = (state & CERT_ACCESS_STATE_LM_SYSTEM_STORE_FLAG) != 0;
+            os_roots_how.writable = (state & CERT_ACCESS_STATE_WRITE_PERSIST_FLAG) != 0;
+        }
         buf_init(&os_roots_pem, alloc_heap());
         PCCERT_CONTEXT cert = nullptr;
-        while ((cert = CertEnumCertificatesInStore(store, cert)) != nullptr) {
-            buf_put(&os_roots_pem, STR("-----BEGIN CERTIFICATE-----\n"));
-            os_base64(&os_roots_pem, cert->pbCertEncoded, cert->cbCertEncoded);
-            buf_put(&os_roots_pem, STR("-----END CERTIFICATE-----\n"));
+        while ((cert = CertEnumCertificatesInStore(machine, cert)) != nullptr) {
+            os_roots_put(cert);
+            os_roots_how.machine_roots++;
         }
-        CertCloseStore(store, 0);
+        // Then the roots the signed-in user added, as the user's ROOT store gave before: those the
+        // machine's store lacks. An account without its own store (a service's) goes on without.
+        HCERTSTORE user = os_roots_open(CERT_SYSTEM_STORE_CURRENT_USER);
+        if (user == nullptr) {
+            os_roots_how.user_error = (long)GetLastError();
+        } else {
+            while ((cert = CertEnumCertificatesInStore(user, cert)) != nullptr) {
+                PCCERT_CONTEXT same = CertFindCertificateInStore(machine, X509_ASN_ENCODING, 0, CERT_FIND_EXISTING,
+                                                                 cert, nullptr);
+                if (same != nullptr) {
+                    CertFreeCertificateContext(same);
+                } else {
+                    os_roots_put(cert);
+                    os_roots_how.user_roots++;
+                }
+            }
+            CertCloseStore(user, 0);
+        }
+        CertCloseStore(machine, 0);
         buf_put_byte(&os_roots_pem, '\0');
         os_roots_made = true;
         // Given back at exit, before the test build's leak report (registered earlier, run later).
@@ -113,6 +157,12 @@ bool netclient_os_roots(struct curl_blob *blob, const char **path, struct error 
     blob->len = os_roots_pem.len;
     blob->flags = CURL_BLOB_NOCOPY;
     return true;
+}
+
+void netclient_os_roots_opened(struct netclient_os_roots_how *out) {
+    platform_mutex_lock(&os_roots_lock);
+    *out = os_roots_how;
+    platform_mutex_unlock(&os_roots_lock);
 }
 
 // SIO_TCP_INITIAL_RTO (IOC_IN | IOC_VENDOR | 17) and its parameters: no SYN sent again after a
