@@ -106,7 +106,7 @@ bool netclient_os_roots(struct curl_blob *blob, const char **path, struct error 
         buf_put_byte(&os_roots_pem, '\0');
         os_roots_made = true;
         // Given back at exit, before the test build's leak report (registered earlier, run later).
-        (void)atexit(os_roots_free); // NOLINT(cert-env32-c): a free at exit, nothing more
+        (void)atexit(os_roots_free); // a free at exit, nothing more
     }
     platform_mutex_unlock(&os_roots_lock);
     blob->data = os_roots_pem.ptr;
