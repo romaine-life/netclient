@@ -221,6 +221,24 @@ TEST(sleep_ends_early_when_cancelled) {
     netclient_cancel_unref(c);
 }
 
+#ifdef _WIN32
+// The trusted roots come from the machine's ROOT store opened read-only, which a service's virtual
+// account may read (ORD-1171: NT SERVICE\source was refused the user's store, opened for writing).
+TEST(windows_roots_open_the_machine_store_read_only) {
+    struct curl_blob blob = {};
+    const char *path = nullptr;
+    struct error err;
+    CHECK(netclient_os_roots(&blob, &path, &err));
+    EXPECT(path == nullptr);
+    EXPECT(blob.len > 0);
+    struct netclient_os_roots_how how;
+    netclient_os_roots_opened(&how);
+    EXPECT(how.machine_store);
+    EXPECT(!how.writable);
+    EXPECT(how.machine_roots > 0);
+}
+#endif
+
 // curl's, mbedTLS's and zlib's memory comes from base's heap (src/outside_memory.c), so base's
 // test build counts it and its leak report names what the world forgot to free.
 TEST(outside_libraries_allocate_from_base) {
