@@ -376,6 +376,10 @@ struct netclient_tls_trust;
 // certificate fails ("no certificate in it"), as does one with a certificate that doesn't read. Its
 // own is freed with netclient_tls_trust_free.
 STATUS enum status netclient_tls_trust_new(str extra_pem, struct netclient_tls_trust **out, struct error *err);
+// What a server that asks for a certificate is shown: cert_pem's and its key. Once, before the first
+// stream.
+STATUS enum status netclient_tls_trust_identity(struct netclient_tls_trust *t, str cert_pem, str key_pem,
+                                                struct error *err);
 void netclient_tls_trust_free(struct netclient_tls_trust *t);
 
 struct netclient_tls;
@@ -386,14 +390,53 @@ struct netclient_tls;
 STATUS enum status netclient_tls_open(struct platform_stream stream, str host, const struct netclient_tls_trust *trust,
                                       uint64_t ms, struct netclient_tls **out, enum netclient_tls_failure *why,
                                       struct error *err);
-// Reads up to cap bytes within ms (0: no limit); *got == 0 at the end: the server's close_notify or
-// the connection closed without one, as some servers close it.
+// Reads up to cap bytes within ms (0: no limit); *got == 0 at the end: the other end's close_notify or
+// the connection closed without one, as some servers close it. A read that timed out may be asked
+// again.
 STATUS enum status netclient_tls_read(struct netclient_tls *s, void *buffer, size_t cap, uint64_t ms, size_t *got,
                                       enum netclient_tls_failure *why, struct error *err);
 // Writes all of bytes within ms (0: no limit).
 STATUS enum status netclient_tls_write(struct netclient_tls *s, str bytes, uint64_t ms,
                                        enum netclient_tls_failure *why, struct error *err);
+// Says there is no more to come (a close_notify), within ms: the other end then knows it has it all.
+// Nothing, on a stream that has failed.
+void netclient_tls_end(struct netclient_tls *s, uint64_t ms);
 // Frees it without a close_notify, as the Rust's stream is dropped; the connection stays open.
 void netclient_tls_free(struct netclient_tls *s);
+
+// --- The server's end of a TLS stream -----------------------------------------------------------
+//
+// For ix/serve, where only one client may ask (kb ix-takes-no-anonymous-calls): TLS 1.3 on a
+// connection the caller accepted, which the client gets through only with a certificate that the one
+// CA named signed itself, in date, for a client's use, with client_name among its DNS names. Any other
+// client's connection ends in the handshake. Once it is done the stream is read, written, ended and
+// freed as a client's is.
+
+struct netclient_tls_server_options {
+    str cert_pem; // what the server shows: one certificate, and its key
+    str key_pem;
+    str client_ca_pem; // the one CA whose clients are let in: one certificate
+    str client_name;   // the one client: a DNS name in its certificate, exactly
+};
+
+struct netclient_tls_server;
+
+// Any thread may accept with it. The options are copied. Its own is freed with
+// netclient_tls_server_free, after its streams.
+STATUS enum status netclient_tls_server_new(const struct netclient_tls_server_options *o,
+                                            struct netclient_tls_server **out, struct error *err);
+void netclient_tls_server_free(struct netclient_tls_server *v);
+// The server's end on stream (still the caller's, to close after netclient_tls_free). Nothing is read
+// or written until the handshake.
+STATUS enum status netclient_tls_accept(struct platform_stream stream, const struct netclient_tls_server *server,
+                                        struct netclient_tls **out, struct error *err);
+// Does the handshake within ms (0: no limit). On netclient_tls_timed_out it may be called again, to go
+// on from where it was. err says what the client did, after the client's name or address: "it showed
+// no certificate", "its certificate has expired".
+STATUS enum status netclient_tls_let_in(struct netclient_tls *s, uint64_t ms, enum netclient_tls_failure *why,
+                                        struct error *err);
+// A new key (P-256) and a certificate for the DNS name it signs itself, good until 2126, each PEM and
+// appended: what a server shows a client that pins it.
+STATUS enum status netclient_tls_identity_new(str name, struct buf *cert_pem, struct buf *key_pem, struct error *err);
 
 #endif

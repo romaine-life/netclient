@@ -2,18 +2,15 @@
 // platform_stream, the server's certificate checked against what the OS trusts plus the caller's
 // own, for protocols that aren't HTTP (tuimail's IMAP, POP3 and SMTP, its sign-in's token requests).
 // Its reads and writes go through platform's deadline calls, so every wait has the caller's limit.
-#include "netclient_internal.h"
-
-// mbedTLS's headers are read with the settings it is built with (the world's list): its threads
-// as tls_threads.c hands them over.
+//
+// The server's end (tls_server.c) is the same stream once its handshake is done.
 #define MBEDTLS_THREADING_C
 #define MBEDTLS_THREADING_ALT
-#include <mbedtls/net_sockets.h>
-#include <mbedtls/ssl.h>
-#include <mbedtls/x509_crt.h>
+#include "tls_internal.h"
 #undef MBEDTLS_THREADING_C
 #undef MBEDTLS_THREADING_ALT
 
+#include <mbedtls/platform_util.h>
 #include <string.h>
 
 #include <platform/core.h>
@@ -25,20 +22,9 @@ struct netclient_tls_trust {
     // The caller's certificates alone, accepted as the server's own when presented byte for byte.
     mbedtls_x509_crt pinned;
     bool has_pinned;
-};
-
-struct netclient_tls {
-    mbedtls_ssl_context ssl;
-    const struct netclient_tls_trust *trust;
-    struct platform_stream stream;
-    // The time the operation under way must end by (platform_timer_ms), or 0 for none.
-    uint64_t deadline;
-    // What the socket said when it failed under mbedTLS, for the caller.
-    bool io_failed;
-    enum netclient_tls_failure io_why;
-    struct error io_err;
-    // The flags of the certificates above the server's own, held back until its own is seen.
-    uint32_t above;
+    // What a server that asks for one is shown (netclient_tls_trust_identity).
+    mbedtls_x509_crt own;
+    mbedtls_pk_context own_key;
 };
 
 // --- Trust -----------------------------------------------------------------------------------------
@@ -56,7 +42,7 @@ static bool tls_has_certificate(str pem) {
 }
 
 // Parses the PEM certificates of pem into chain; mbedTLS wants the text with its terminating zero.
-static int tls_parse(mbedtls_x509_crt *chain, str pem) {
+int netclient_tls_parse(mbedtls_x509_crt *chain, str pem) {
     struct buf z;
     buf_init(&z, alloc_heap());
     buf_put(&z, pem);
@@ -66,12 +52,24 @@ static int tls_parse(mbedtls_x509_crt *chain, str pem) {
     return r;
 }
 
+int netclient_tls_parse_key(mbedtls_pk_context *key, str pem) {
+    struct buf z;
+    buf_init(&z, alloc_heap());
+    buf_put(&z, pem);
+    buf_put_byte(&z, '\0');
+    int r = mbedtls_pk_parse_key(key, (const unsigned char *)z.ptr, z.len, nullptr, 0);
+    // The key's bytes don't outlive their use here.
+    mbedtls_platform_zeroize(z.ptr, z.len);
+    buf_drop(&z);
+    return r;
+}
+
 // The OS's roots (or a test's) added to chain. Certificates mbedTLS can't read are left out, as
 // curl leaves them.
 STATUS static enum status tls_system_roots(mbedtls_x509_crt *chain, struct error *err) {
     str test = {0};
     if (netclient_test_roots_get(&test)) {
-        if (tls_parse(chain, test) < 0) {
+        if (netclient_tls_parse(chain, test) < 0) {
             error_set(err, "cannot use the test's certificates");
             return status_failed;
         }
@@ -108,13 +106,15 @@ enum status netclient_tls_trust_new(str extra_pem, struct netclient_tls_trust **
     mbedtls_ssl_config_init(&t->config);
     mbedtls_x509_crt_init(&t->roots);
     mbedtls_x509_crt_init(&t->pinned);
+    mbedtls_x509_crt_init(&t->own);
+    mbedtls_pk_init(&t->own_key);
     enum status result = status_ok;
     if (extra_pem.len > 0) {
         if (!tls_has_certificate(extra_pem)) {
             error_set(err, "no certificate in it");
             result = status_failed;
         } else {
-            int r = tls_parse(&t->pinned, extra_pem);
+            int r = netclient_tls_parse(&t->pinned, extra_pem);
             // Every certificate in it must read, as rustls's PEM reader wants.
             if (r != 0) {
                 error_set(err, "a certificate in it didn't read (mbedTLS said %s%x)", r < 0 ? "-0x" : "",
@@ -122,7 +122,7 @@ enum status netclient_tls_trust_new(str extra_pem, struct netclient_tls_trust **
                 result = status_failed;
             } else {
                 t->has_pinned = true;
-                if (tls_parse(&t->roots, extra_pem) != 0) {
+                if (netclient_tls_parse(&t->roots, extra_pem) != 0) {
                     error_set(err, "a certificate in it didn't read");
                     result = status_failed;
                 }
@@ -159,7 +159,26 @@ void netclient_tls_trust_free(struct netclient_tls_trust *t) {
     mbedtls_ssl_config_free(&t->config);
     mbedtls_x509_crt_free(&t->roots);
     mbedtls_x509_crt_free(&t->pinned);
+    mbedtls_x509_crt_free(&t->own);
+    mbedtls_pk_free(&t->own_key);
     ALLOC_DROP(alloc_heap(), t, 1);
+}
+
+enum status netclient_tls_trust_identity(struct netclient_tls_trust *t, str cert_pem, str key_pem, struct error *err) {
+    if (netclient_tls_parse(&t->own, cert_pem) != 0) {
+        error_set(err, "the client's certificate didn't read");
+        return status_failed;
+    }
+    if (netclient_tls_parse_key(&t->own_key, key_pem) != 0) {
+        error_set(err, "the client's key didn't read");
+        return status_failed;
+    }
+    int r = mbedtls_ssl_conf_own_cert(&t->config, &t->own, &t->own_key);
+    if (r != 0) {
+        error_set(err, "the client's certificate was refused: mbedTLS said -0x%04x", (unsigned)-r);
+        return status_failed;
+    }
+    return status_ok;
 }
 
 // Whether crt is, byte for byte, one of the caller's own certificates.
@@ -229,6 +248,7 @@ static int tls_send(void *ctx, const unsigned char *data, size_t len) {
         struct error e;
         error_set(&e, "i/o timeout");
         tls_io_failed(s, platform_stream_timed_out, &e);
+        s->broken = true;
         return MBEDTLS_ERR_SSL_TIMEOUT;
     }
     size_t sent = 0;
@@ -237,11 +257,14 @@ static int tls_send(void *ctx, const unsigned char *data, size_t len) {
     if (platform_stream_write_within(s->stream, (str){(const char *)data, len}, left == UINT64_MAX ? 0 : left, &sent,
                                      &why, &e) != status_ok) {
         tls_io_failed(s, why, &e);
+        s->broken = true; // part of a record may have gone
         return why == platform_stream_timed_out ? MBEDTLS_ERR_SSL_TIMEOUT : MBEDTLS_ERR_NET_SEND_FAILED;
     }
     return (int)len;
 }
 
+// A wait that runs out is told to mbedTLS as "nothing yet", which leaves the stream as it was: the same
+// read or handshake may be asked again (a server waits for a quiet client a little at a time).
 static int tls_recv(void *ctx, unsigned char *data, size_t len) {
     struct netclient_tls *s = ctx;
     uint64_t left = tls_left(s);
@@ -249,7 +272,7 @@ static int tls_recv(void *ctx, unsigned char *data, size_t len) {
         struct error e;
         error_set(&e, "i/o timeout");
         tls_io_failed(s, platform_stream_timed_out, &e);
-        return MBEDTLS_ERR_SSL_TIMEOUT;
+        return MBEDTLS_ERR_SSL_WANT_READ;
     }
     size_t got = 0;
     enum platform_stream_failure why = platform_stream_other;
@@ -257,13 +280,17 @@ static int tls_recv(void *ctx, unsigned char *data, size_t len) {
     if (platform_stream_read_within(s->stream, data, len, left == UINT64_MAX ? 0 : left, &got, &why, &e) !=
         status_ok) {
         tls_io_failed(s, why, &e);
-        return why == platform_stream_timed_out ? MBEDTLS_ERR_SSL_TIMEOUT : MBEDTLS_ERR_NET_RECV_FAILED;
+        return why == platform_stream_timed_out ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
     }
     return got == 0 ? MBEDTLS_ERR_SSL_CONN_EOF : (int)got;
 }
 
-// Starts an operation of ms milliseconds (0: no limit).
-static void tls_begin(struct netclient_tls *s, uint64_t ms) {
+void netclient_tls_attach(struct netclient_tls *s, struct platform_stream stream) {
+    s->stream = stream;
+    mbedtls_ssl_set_bio(&s->ssl, s, tls_send, tls_recv, nullptr);
+}
+
+void netclient_tls_begin(struct netclient_tls *s, uint64_t ms) {
     s->deadline = ms == 0 ? 0 : platform_timer_ms() + ms;
     if (s->deadline == 0 && ms != 0) {
         s->deadline = 1;
@@ -311,7 +338,6 @@ enum status netclient_tls_open(struct platform_stream stream, str host, const st
     *out = nullptr;
     struct netclient_tls *s = ALLOC_ZEROED(alloc_heap(), struct netclient_tls, 1);
     s->trust = trust;
-    s->stream = stream;
     mbedtls_ssl_init(&s->ssl);
     int r = mbedtls_ssl_setup(&s->ssl, &trust->config);
     if (r == 0) {
@@ -329,16 +355,17 @@ enum status netclient_tls_open(struct platform_stream stream, str host, const st
         return status_failed;
     }
     mbedtls_ssl_set_verify(&s->ssl, tls_verify, s);
-    mbedtls_ssl_set_bio(&s->ssl, s, tls_send, tls_recv, nullptr);
-    tls_begin(s, ms);
+    netclient_tls_attach(s, stream);
+    netclient_tls_begin(s, ms);
     do {
         r = mbedtls_ssl_handshake(&s->ssl);
-    } while (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE);
+    } while (!s->io_failed && (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE));
     if (r != 0) {
         tls_failed(s, r, true, why, err);
         netclient_tls_free(s);
         return status_failed;
     }
+    s->open = true;
     *out = s;
     return status_ok;
 }
@@ -349,7 +376,7 @@ enum status netclient_tls_read(struct netclient_tls *s, void *buffer, size_t cap
     if (cap == 0) {
         return status_ok;
     }
-    tls_begin(s, ms);
+    netclient_tls_begin(s, ms);
     for (;;) {
         int r = mbedtls_ssl_read(&s->ssl, buffer, cap);
         if (r > 0) {
@@ -362,10 +389,11 @@ enum status netclient_tls_read(struct netclient_tls *s, void *buffer, size_t cap
             return status_ok;
         }
         // A TLS 1.3 session ticket, or a record with no data for the caller: read on.
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE ||
-            r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+        if (!s->io_failed && (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE ||
+                              r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)) {
             continue;
         }
+        s->broken = s->broken || !s->io_failed || s->io_why != netclient_tls_timed_out;
         tls_failed(s, r, false, why, err);
         return status_failed;
     }
@@ -373,21 +401,31 @@ enum status netclient_tls_read(struct netclient_tls *s, void *buffer, size_t cap
 
 enum status netclient_tls_write(struct netclient_tls *s, str bytes, uint64_t ms, enum netclient_tls_failure *why,
                                 struct error *err) {
-    tls_begin(s, ms);
+    netclient_tls_begin(s, ms);
     size_t at = 0;
     while (at < bytes.len) {
         int r = mbedtls_ssl_write(&s->ssl, (const unsigned char *)&bytes.ptr[at], bytes.len - at);
-        if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE ||
-            r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+        if (!s->io_failed && (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE ||
+                              r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)) {
             continue;
         }
         if (r <= 0) {
+            s->broken = true;
             tls_failed(s, r, false, why, err);
             return status_failed;
         }
         at = netclient_plus(at, (size_t)r);
     }
     return status_ok;
+}
+
+void netclient_tls_end(struct netclient_tls *s, uint64_t ms) {
+    if (s->broken || !s->open) {
+        return;
+    }
+    netclient_tls_begin(s, ms);
+    (void)mbedtls_ssl_close_notify(&s->ssl);
+    s->broken = true; // nothing is written after it
 }
 
 void netclient_tls_free(struct netclient_tls *s) {
