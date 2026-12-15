@@ -148,7 +148,7 @@ void netclient_client_free(struct netclient_client *c) {
     ALLOC_DROP(c->a, c, 1);
 }
 
-#ifdef AMMON_TEST
+#ifdef TEST_BUILD
 static struct netclient_client *shared_client;
 
 // A test build gives the shared client back at exit, before curl's own cleanup (registered
@@ -164,7 +164,7 @@ struct netclient_client *netclient_shared(void) {
     platform_mutex_lock(&lock);
     if (shared == nullptr) {
         shared = netclient_client_new(nullptr);
-#ifdef AMMON_TEST
+#ifdef TEST_BUILD
         shared_client = shared;
         (void)atexit(shared_end); // a free at exit, nothing more
 #endif

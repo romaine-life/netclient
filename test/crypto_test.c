@@ -2,7 +2,7 @@
 // calls netclient_crypto_start, from any thread, and PSA's crypto works (ORD-226).
 #include "netclient.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 #include <psa/crypto.h>
 
 #include "platform/thread.h"

@@ -5,7 +5,7 @@
 // bounded, so a client that never sends fails the test rather than hanging it.
 #include "netclient.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 #include <psa/crypto.h>
 #include <stdio.h>
 #include <string.h>

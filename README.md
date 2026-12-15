@@ -46,7 +46,7 @@ c := netclient.New(netclient.Options{Log: logLine}) // a background tool's own l
 
 **C** (`include/netclient.h`, a component of the ix world, ORD-167, ORD-178; it replaced the
 Rust crate, which is in this repository's history up to `28d62cf`). A world component builds it
-in through Ammon, beside ix/base and ix/platform:
+in through anvil/builder, beside ix/base and ix/platform:
 
 ```c
 #include "netclient.h"
@@ -180,8 +180,7 @@ Known differences from Go, left as they are:
 
 ```sh
 go test ./...
-ammon . --name ix/netclient --with ix/base=<checkout> --with ix/platform=<checkout> \
-    --with ix/logline=<checkout> --outside <ix/ix checkout>/release/outside.pin
+bootstrap test ix/netclient=<this checkout>   # in an ix/ix checkout (its ix.md, §8.1)
 ```
 
 The tests run against local test servers (`test/server.h`, and `test/h2_test.c`'s TLS server

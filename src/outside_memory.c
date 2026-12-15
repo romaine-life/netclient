@@ -44,7 +44,7 @@ static char *outside_curl_strdup(const char *s) {
 
 // --- Starting them ---
 
-#ifdef AMMON_TEST
+#ifdef TEST_BUILD
 // A test build gives curl's and mbedTLS's process-wide state back at exit (curl's cleanup ends
 // mbedTLS's PSA crypto), so base's leak report names only what was left live. A release build
 // leaves it to the process's end, as the Rust left its statics.
@@ -63,7 +63,7 @@ void netclient_outside_start(void) {
                                  outside_curl_strdup, outside_curl_calloc) != CURLE_OK) {
             fault("curl_global_init_mem failed");
         }
-#ifdef AMMON_TEST
+#ifdef TEST_BUILD
         // base registers its report at the first grab, and atexit runs the last registered first:
         // one grab before registering makes the cleanup run before the report.
         alloc_drop(alloc_heap(), alloc_grab(alloc_heap(), 1, 1, 1, ALLOC_SITE), 1, 1, 1, ALLOC_SITE);

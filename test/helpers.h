@@ -5,7 +5,7 @@
 
 #include "../src/netclient_internal.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 
 #include <stdio.h>
 

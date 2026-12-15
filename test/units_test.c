@@ -3,7 +3,7 @@
 // outside libraries' memory from base.
 #include "../src/netclient_internal.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 #include <zlib_world.h>
 
 // mbedTLS's header read as it is built (the world's list): its calloc and free set at run time.

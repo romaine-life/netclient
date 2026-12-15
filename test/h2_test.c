@@ -6,7 +6,7 @@
 // OpenBao's LIST is the live proof). The Rust tests_h2.rs; its server is mbedTLS and nghttp2's.
 #include "../src/netclient_internal.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 
 // mbedTLS's headers are read with the settings it is built with (the world's list): its threads
 // as tls_threads.c hands them over.

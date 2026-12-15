@@ -3,7 +3,7 @@
 // the server's end, and keeps every wait within the caller's limit.
 #include "../src/netclient_internal.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 
 // mbedTLS's headers are read with the settings it is built with (the world's list): its threads
 // as tls_threads.c hands them over.

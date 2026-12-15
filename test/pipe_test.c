@@ -2,7 +2,7 @@
 // A client given a named pipe sends every request there, as tailscaled's LocalAPI is read on
 // Windows (romaine-auth, ORD-510): a pipe this test serves as tailscaled serves its own, one
 // request per connection.
-#include <ammon_test.h>
+#include <test_harness.h>
 #include <netclient.h>
 #include <platform/core.h>
 #include <platform/thread.h>
