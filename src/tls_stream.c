@@ -248,8 +248,7 @@ static int tls_send(void *ctx, const unsigned char *data, size_t len) {
         struct error e;
         error_set(&e, "i/o timeout");
         tls_io_failed(s, platform_stream_timed_out, &e);
-        s->broken = true;
-        return MBEDTLS_ERR_SSL_TIMEOUT;
+        return MBEDTLS_ERR_SSL_WANT_WRITE; // none of it has gone, so it may be asked again
     }
     size_t sent = 0;
     enum platform_stream_failure why = platform_stream_other;
