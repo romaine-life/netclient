@@ -10,6 +10,8 @@
 // - Transient failures are retried with a doubling, jittered pause up to max_pause_ms: failures to
 //   connect, timeouts, resets, a stalled body, and 502/503/504. It gives up once give_up_ms has
 //   passed without progress, naming the host and how long it tried.
+// - A host whose name doesn't exist (DNS answered so) fails at once, as that is no link to wait for. A
+//   name nobody answers for (no network, a DNS server that is away) is tried again.
 // - A request is retried only when sending it again is safe: GET, HEAD, OPTIONS, TRACE, PUT and
 //   DELETE, or one marked netclient_replay_idempotent. Any request, a POST included, is retried
 //   when it failed before a connection was made, since nothing of it was sent. One marked
@@ -83,7 +85,7 @@ enum netclient_ended netclient_cancel_wait(struct netclient_cancel *c);
 // What kind of failure it was.
 enum netclient_fault : uint8_t {
     netclient_fault_dial,           // connecting failed: refused, unreachable, reset, or past dial_ms
-    netclient_fault_lookup,         // the host's name didn't resolve
+    netclient_fault_lookup,         // the host's name didn't resolve; transient unless there is no such name
     netclient_fault_tls_timeout,    // the TLS handshake outlasted dial_ms
     netclient_fault_tls,            // the TLS handshake was refused: a certificate, an alert
     netclient_fault_header_timeout, // the headers didn't come within headers_ms
@@ -163,6 +165,23 @@ void netclient_backoff_progress(struct netclient_backoff *b);
 void netclient_retry_line(struct buf *out, str host, str why, uint32_t attempt, uint64_t pause_ms);
 // Go's Duration.String of ms: 1s, 1.5s, 500ms, 2m30s, 10m0s, 1h0m0s.
 void netclient_duration(struct buf *out, uint64_t ms);
+
+// --- A thread whose calls wait for a failing link ------------------------------------------------
+//
+// A thread that says it is at work (ix.md 7's busy) isn't while a call of its only waits to try a failing
+// link again. It is asked as each such pause comes, whichever client and whatever calls it (libgit2 over
+// libgit2-world among them), and says whether it waits.
+struct netclient_waits {
+    void *ctx;
+    // host is to be tried again after a pause; why the last try failed. False: it isn't waited for, and the
+    // call fails with that, as a client with no_retry does.
+    bool (*waits)(void *ctx, str host, str why);
+    // The pause that waits said yes to is over; nullptr when nothing is to be done then.
+    void (*over)(void *ctx);
+};
+// The calling thread's from here on, not copied; nullptr for none, and every pause is waited. Gives the one
+// before, for the caller to put back.
+const struct netclient_waits *netclient_thread_waits(const struct netclient_waits *w);
 
 // --- The client --------------------------------------------------------------------------------
 
