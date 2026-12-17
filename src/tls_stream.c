@@ -241,15 +241,15 @@ static void tls_io_failed(struct netclient_tls *s, enum platform_stream_failure 
     s->io_err = *err;
 }
 
+// What is sent gets this long even when the operation's time has run out. A server waits for a client's handshake
+// a little at a time, and one it refuses is told so by a send: cut off there, the handshake would be gone on with
+// after it had failed, and the reason lost.
+static constexpr uint64_t tls_send_least_ms = 1000;
+
 static int tls_send(void *ctx, const unsigned char *data, size_t len) {
     struct netclient_tls *s = ctx;
     uint64_t left = tls_left(s);
-    if (left == 0) {
-        struct error e;
-        error_set(&e, "i/o timeout");
-        tls_io_failed(s, platform_stream_timed_out, &e);
-        return MBEDTLS_ERR_SSL_WANT_WRITE; // none of it has gone, so it may be asked again
-    }
+    left = left < tls_send_least_ms ? tls_send_least_ms : left;
     size_t sent = 0;
     enum platform_stream_failure why = platform_stream_other;
     struct error e;
