@@ -14,6 +14,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <wincrypt.h>
+#include <windns.h>
 
 const char netclient_read_op[] = "wsarecv", netclient_write_op[] = "wsasend", netclient_connect_op[] = "connectex";
 
@@ -41,6 +42,20 @@ void netclient_os_reason(struct buf *out, long code) {
         return;
     }
     os_put_wide(out, text, (int)n);
+}
+
+// getaddrinfo's own code doesn't tell the two apart: with no network it is WSAHOST_NOT_FOUND as well.
+bool netclient_os_no_such_name(str host) {
+    wchar_t name[DNS_MAX_NAME_BUFFER_LENGTH];
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, host.ptr, (int)host.len, name, DNS_MAX_NAME_BUFFER_LENGTH - 1);
+    if (n <= 0) {
+        return false;
+    }
+    name[n] = 0;
+    PDNS_RECORD found = nullptr;
+    DNS_STATUS said = DnsQuery_W(name, DNS_TYPE_A, DNS_QUERY_STANDARD, nullptr, &found, nullptr);
+    DnsRecordListFree(found, DnsFreeRecordList);
+    return said == DNS_ERROR_RCODE_NAME_ERROR;
 }
 
 bool netclient_os_timeout(long code) {
@@ -232,6 +247,15 @@ void netclient_os_reason(struct buf *out, long code) {
         text[0] = (char)(text[0] - 'A' + 'a');
     }
     buf_put(out, str_from(text));
+}
+
+bool netclient_os_no_such_name(str host) {
+    struct platform_buf_list found = {.a = alloc_heap()};
+    struct error ignored;
+    enum platform_lookup_failure why = platform_lookup_other;
+    bool none = platform_net_lookup(host, &found, &why, &ignored) != status_ok && why == platform_lookup_no_such_host;
+    platform_buf_list_drop(&found);
+    return none;
 }
 
 bool netclient_os_timeout(long code) {

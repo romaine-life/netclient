@@ -16,6 +16,8 @@ that has stopped.
 - Transient failures (failing to connect, timeouts, resets, a stalled body, 502/503/504)
   are retried with a doubling, jittered pause up to `MaxPause`, until `GiveUp` passes
   with no progress; the error then names the host and how long it tried.
+  A host DNS says doesn't exist fails at once, and a thread may say it won't wait, or be told
+  it does (`netclient_thread_waits`).
 - Only a request that is safe to send again is retried: GET, HEAD, OPTIONS, TRACE, PUT and
   DELETE, or one marked `Idempotent`. Any request is retried when it failed before a
   connection was made. `NoReplay` limits a request to that case.

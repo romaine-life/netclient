@@ -79,6 +79,9 @@ void netclient_quote(struct buf *out, str s);
 // sentence, or on Unix strerror lowercased. Whether it is a timeout. os.c.
 void netclient_os_reason(struct buf *out, long code);
 bool netclient_os_timeout(long code);
+// Whether DNS says there is no such name as host, rather than not answering. Asked after a lookup failed,
+// so the answer is in the OS's cache.
+bool netclient_os_no_such_name(str host);
 // The syscall Go names: wsarecv, wsasend and connectex on Windows; read, write and connect elsewhere.
 extern const char netclient_read_op[], netclient_write_op[], netclient_connect_op[];
 
@@ -220,6 +223,10 @@ struct netclient_call {
 enum netclient_ended netclient_call_ended(struct netclient_call *call);
 // The pause before the next attempt, or false and a give-up in err once give_up_ms passed.
 bool netclient_call_next(struct netclient_call *call, uint64_t *pause_ms, struct netclient_error *err);
+// Whether the thread waits to try call again, after why (netclient_thread_waits); then the pause, which ends
+// with why it was ended, else netclient_ended_not.
+bool netclient_call_waits(const struct netclient_call *call, str why);
+enum netclient_ended netclient_call_pause(const struct netclient_call *call, uint64_t pause_ms);
 
 // A header block as it came: names and values back to back in text.
 struct netclient_heads {

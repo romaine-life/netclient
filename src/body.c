@@ -309,6 +309,10 @@ static bool body_resume(struct netclient_response *r, struct netclient_error *er
             netclient_set_gave_up(err, buf_str(&call->host), gave_up.ms, &last);
             return false;
         }
+        if (!netclient_call_waits(call, netclient_error_detail(&last))) {
+            *err = last;
+            return false;
+        }
         struct buf line;
         buf_init(&line, r->a);
         buf_format(&line, "slow link to %.*s: ", NETCLIENT_S(buf_str(&call->host)));
@@ -317,7 +321,7 @@ static bool body_resume(struct netclient_response *r, struct netclient_error *er
         netclient_godur(&line, netclient_godur_round(pause * 1'000'000));
         netclient_log(client, buf_str(&line));
         buf_drop(&line);
-        if (client->clock->sleep(client->clock, pause, call->cancel) != netclient_ended_not) {
+        if (netclient_call_pause(call, pause) != netclient_ended_not) {
             return false;
         }
         struct netclient_prepared req;

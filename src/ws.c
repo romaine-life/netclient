@@ -164,11 +164,19 @@ STATUS enum status netclient_ws_open(struct netclient_client *c, const struct ne
         buf_init(&why, a);
         buf_init(&line, a);
         netclient_fault_short(&why, &failure);
+        if (!netclient_call_waits(ws->call, buf_str(&why))) {
+            buf_drop(&why);
+            buf_drop(&line);
+            *err = failure;
+            netclient_fault_call(err, STR("Get"), req->url);
+            netclient_ws_free(ws);
+            return status_failed;
+        }
         netclient_retry_line(&line, buf_str(&ws->call->host), buf_str(&why), ws->call->backoff.attempt, pause);
         netclient_log(c, buf_str(&line));
         buf_drop(&why);
         buf_drop(&line);
-        enum netclient_ended ended = c->clock->sleep(c->clock, pause, ws->call->cancel);
+        enum netclient_ended ended = netclient_call_pause(ws->call, pause);
         if (ended != netclient_ended_not) {
             netclient_set_ended(err, ended);
             netclient_fault_call(err, STR("Get"), req->url);

@@ -219,6 +219,27 @@ bool netclient_call_next(struct netclient_call *call, uint64_t *pause_ms, struct
     return true;
 }
 
+static thread_local const struct netclient_waits *thread_waits;
+
+const struct netclient_waits *netclient_thread_waits(const struct netclient_waits *w) {
+    const struct netclient_waits *before = thread_waits;
+    thread_waits = w;
+    return before;
+}
+
+bool netclient_call_waits(const struct netclient_call *call, str why) {
+    return thread_waits == nullptr || thread_waits->waits(thread_waits->ctx, buf_str(&call->host), why);
+}
+
+enum netclient_ended netclient_call_pause(const struct netclient_call *call, uint64_t pause_ms) {
+    struct netclient_clock *clock = call->client->clock;
+    enum netclient_ended ended = clock->sleep(clock, pause_ms, call->cancel);
+    if (thread_waits != nullptr && thread_waits->over != nullptr) {
+        thread_waits->over(thread_waits->ctx);
+    }
+    return ended;
+}
+
 void netclient_call_free(struct netclient_call *call) {
     if (call == nullptr) {
         return;
@@ -324,6 +345,16 @@ STATUS static enum status round_trip(struct netclient_client *c, struct netclien
             netclient_call_free(call);
             return status_failed;
         }
+        if (!netclient_call_waits(call, buf_str(&why))) {
+            buf_drop(&why);
+            if (!failed) {
+                *out = netclient_respond(call, answer);
+                return status_ok;
+            }
+            *err = fault;
+            netclient_call_free(call);
+            return status_failed;
+        }
         if (!failed) {
             // Drained past the watch, so a gateway's error page doesn't count as progress.
             netclient_drain_raw(call, answer, 65'536);
@@ -334,7 +365,7 @@ STATUS static enum status round_trip(struct netclient_client *c, struct netclien
         netclient_log(c, buf_str(&line));
         buf_drop(&line);
         buf_drop(&why);
-        enum netclient_ended ended = c->clock->sleep(c->clock, pause, call->cancel);
+        enum netclient_ended ended = netclient_call_pause(call, pause);
         if (ended != netclient_ended_not) {
             netclient_set_ended(err, ended);
             netclient_call_free(call);

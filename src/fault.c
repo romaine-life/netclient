@@ -336,7 +336,10 @@ void netclient_transfer_fault(struct netclient_transfer *t, CURLcode code, bool 
         // As Go's os error for a pipe that wouldn't open.
         netclient_fault(err, netclient_fault_dial, "open %s: %s", t->call->client->unix_socket.ptr, t->pipe_err.text);
     } else if (code == CURLE_COULDNT_RESOLVE_HOST) {
-        netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: no such host", NETCLIENT_S(buf_str(&host)));
+        bool none = netclient_os_no_such_name(buf_str(&host));
+        netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: %s", NETCLIENT_S(buf_str(&host)),
+                        none ? "no such host" : "no DNS server answers for it");
+        err->transient = !none; // a name that doesn't exist is no failing link
     } else if (code == CURLE_COULDNT_CONNECT) {
         dialed(&ends, t->url, peer_ip, peer_port, buf_str(&host));
         netclient_os_reason(&words, os);
