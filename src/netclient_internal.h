@@ -7,7 +7,9 @@
 
 #include "netclient.h"
 
-// curl is linked in (the world's list); its functions' dllimport on Windows lld resolves to them.
+// curl is in the program (the world's list). Without this its header says that it is in a DLL, and the link then leaves out of ix each of
+// its functions that only we call, while we still call it.
+#define CURL_STATICLIB
 #include <curl/curl.h>
 
 #define NETCLIENT_S(s) (int)(s).len, (s).ptr
