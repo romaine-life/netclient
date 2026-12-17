@@ -439,4 +439,33 @@ STATUS enum status netclient_tls_let_in(struct netclient_tls *s, uint64_t ms, en
 // appended: what a server shows a client that pins it.
 STATUS enum status netclient_tls_identity_new(str name, struct buf *cert_pem, struct buf *key_pem, struct error *err);
 
+// --- A sealed stream ----------------------------------------------------------------------------
+//
+// TLS 1.3 between two ends that know each other by keys of their own, not by certificates (the PCs'
+// ixes, ix/auth-client's link.c). TLS here only encrypts: until the callers have proven themselves,
+// each end speaks to it doesn't know whom. They prove it by signing the binding, which both ends
+// of this one stream have alike and no other stream has, somebody's in between included (RFC 9266,
+// tls-exporter).
+//
+// One thread may read while others write. Nothing says it is the stream's end but the connection's,
+// so what the callers say must say itself when it is whole.
+
+#define NETCLIENT_SEALED_BINDING 32
+
+struct netclient_sealed;
+
+// Seals stream (still the caller's, to close after netclient_sealed_free) within ms: the end that
+// accepted the connection is listening.
+STATUS enum status netclient_sealed_open(struct platform_stream stream, bool listening, uint64_t ms,
+                                         struct netclient_sealed **out, struct error *err);
+void netclient_sealed_free(struct netclient_sealed *s);
+// Its NETCLIENT_SEALED_BINDING bytes.
+const uint8_t *netclient_sealed_binding(const struct netclient_sealed *s);
+// As platform_stream_read_within and platform_stream_write_within; ms is never 0. A read that timed
+// out may be asked again. After a write that failed nothing more is written.
+STATUS enum status netclient_sealed_read(struct netclient_sealed *s, void *buffer, size_t cap, uint64_t ms, size_t *got,
+                                         enum platform_stream_failure *why, struct error *err);
+STATUS enum status netclient_sealed_write(struct netclient_sealed *s, str bytes, uint64_t ms,
+                                          enum platform_stream_failure *why, struct error *err);
+
 #endif
