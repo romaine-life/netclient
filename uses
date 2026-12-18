@@ -9,6 +9,8 @@ ix/platform
 # reads logline's header through it.
 ix/logline
 ix/zlib-world
+# A door's far end, which a redirect and a client's local socket are checked against (decl_doors.h).
+ix/decl
 curl
 mbedtls
 nghttp2

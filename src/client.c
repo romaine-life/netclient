@@ -3,6 +3,8 @@
 // redirects as Go's client does.
 #include "netclient_internal.h"
 
+#include <decl_doors.h>
+
 #include <stdlib.h>
 
 #include <platform/tty.h>
@@ -376,6 +378,19 @@ STATUS static enum status round_trip(struct netclient_client *c, struct netclien
 
 // --- Sending, and Go's redirects -----------------------------------------------------------------------
 
+bool netclient_socket_within(const struct netclient_client *c, str within, struct netclient_error *err) {
+    if (within.len == 0 || !c->has_unix_socket) {
+        return true;
+    }
+    str path = str_from(c->unix_socket.ptr); // NUL-terminated
+    if (decl_door_names_socket(within, path)) {
+        return true;
+    }
+    netclient_fault(err, netclient_fault_other, "the door reaches %.*s, not the socket %.*s", NETCLIENT_S(within),
+                    NETCLIENT_S(path));
+    return false;
+}
+
 // Go's urlErrorOp: the method with only its first letter capital.
 static void op_name(struct buf *out, str method) {
     if (method.len == 0) {
@@ -552,7 +567,7 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
         goto fail;
     }
     // Go's transport refuses a header it can't send before it connects.
-    if (invalid_header(req, err)) {
+    if (invalid_header(req, err) || !netclient_socket_within(c, req->within, err)) {
         goto fail;
     }
     url = curl_url();
@@ -662,6 +677,20 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
             *out = response;
             result = status_ok;
             goto done;
+        }
+        // A door's call goes only where the door says: a redirect elsewhere is refused, not followed.
+        str rest;
+        buf_clear(&scratch);
+        (void)netclient_url_part(&scratch, next, CURLUPART_URL);
+        if (req->within.len > 0 && !decl_door_fits(req->within, buf_str(&scratch), &rest)) {
+            drain(response);
+            curl_url_cleanup(next);
+            netclient_fault(err, netclient_fault_other, "redirect to %.*s refused: the door reaches %.*s",
+                            NETCLIENT_S(buf_str(&scratch)), NETCLIENT_S(req->within));
+            buf_drop(&where);
+            buf_drop(&next_method);
+            buf_drop(&method);
+            goto fail;
         }
         if (via >= 10) {
             drain(response);

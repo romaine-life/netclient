@@ -120,7 +120,7 @@ STATUS enum status netclient_ws_open(struct netclient_client *c, const struct ne
     struct allocator *a = c->a;
     *out = nullptr;
     CURLU *url = nullptr;
-    if (ws_url(a, req->url, &url, err) != status_ok) {
+    if (!netclient_socket_within(c, req->within, err) || ws_url(a, req->url, &url, err) != status_ok) {
         netclient_fault_call(err, STR("Get"), req->url);
         return status_failed;
     }

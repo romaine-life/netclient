@@ -161,6 +161,9 @@ struct netclient_client {
 };
 
 void netclient_log(struct netclient_client *c, str line);
+// Whether a call through a door whose far end is within (empty: none) may be sent on c: a client's unix_socket must
+// be one of its places. Says why not in err.
+bool netclient_socket_within(const struct netclient_client *c, str within, struct netclient_error *err);
 
 // Tests: a client on clock with jitter (nullptr: the real ones).
 struct netclient_client *netclient_client_timed(const struct netclient_options *o, struct netclient_clock *clock,

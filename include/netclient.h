@@ -268,6 +268,10 @@ struct netclient_request {
     struct netclient_cancel *cancel;
     // Its body's idle limit in place of the client's, or zero for the client's.
     uint64_t idle_ms;
+    // The far end of the door it is sent through (ix/decl's decl_doors.h, which sets it): a redirect to a URL
+    // that is at none of its places is refused (netclient_fault_other), and a client with a unix_socket sends it
+    // only when a place names that socket ("unix:<path>"). Empty for none: the kit's own calls, and tests.
+    str within;
 };
 
 struct netclient_response;
@@ -334,6 +338,8 @@ struct netclient_ws_request {
     // The biggest message taken (0: no limit): one past it fails netclient_ws_recv with Go's
     // gorilla's words, "websocket: read limit exceeded", before more of it is held.
     size_t max_message;
+    // As a request's: the door's far end, whose places a client's unix_socket must be among.
+    str within;
 };
 
 // A message's kind, as its frame's opcode names it.
