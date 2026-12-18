@@ -274,9 +274,8 @@ struct netclient_response;
 
 // A call out is a door (kb ix-doors-declared-in-c-generated-at-build): a part compiled with PLATFORM_DOORS_ONLY has
 // none of the calls below that take a URL, only its OUTs, which the build made from its doors.h (ix/decl's
-// decl_doors.h) and which call these. A part still on anvil/builder's waiting list, whose calls out aren't all
-// declared yet, has them too (NETCLIENT_UNDECLARED_CALLS), and the manifest says so.
-#if !defined(PLATFORM_DOORS_ONLY) || defined(NETCLIENT_UNDECLARED_CALLS)
+// decl_doors.h) and which call these.
+#ifndef PLATFORM_DOORS_ONLY
 // Sends req, retrying what is safe to retry and following redirects as Go's client does. On
 // success *out is the caller's to free with netclient_response_free.
 STATUS enum status netclient_send(struct netclient_client *c, const struct netclient_request *req,
@@ -354,7 +353,7 @@ struct netclient_ws;
 // whether or not the server took the upgrade: netclient_ws_status says which (101 when it did,
 // else the server's answer, as Go's websocket dialers return it with a bad handshake). A failure
 // reads as Go's *url.Error: `Get "<url>": <reason>`.
-#if !defined(PLATFORM_DOORS_ONLY) || defined(NETCLIENT_UNDECLARED_CALLS)
+#ifndef PLATFORM_DOORS_ONLY
 STATUS enum status netclient_ws_open(struct netclient_client *c, const struct netclient_ws_request *req,
                                      struct netclient_ws **out, struct netclient_error *err);
 #endif
