@@ -274,7 +274,7 @@ struct netclient_response;
 
 // A call out is a door (kb ix-doors-declared-in-c-generated-at-build): a part compiled with PLATFORM_DOORS_ONLY has
 // none of the calls below that take a URL, only its OUTs, which the build made from its doors.h (ix/decl's
-// decl_doors.h) and which call these. A part still on anvil/builder's waiting list, whose calls out aren't all
+// decl_doors.h) and which call these. A part still on ix/builder's waiting list, whose calls out aren't all
 // declared yet, has them too (NETCLIENT_UNDECLARED_CALLS), and the manifest says so.
 #if !defined(PLATFORM_DOORS_ONLY) || defined(NETCLIENT_UNDECLARED_CALLS)
 // Sends req, retrying what is safe to retry and following redirects as Go's client does. On
