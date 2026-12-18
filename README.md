@@ -48,7 +48,7 @@ c := netclient.New(netclient.Options{Log: logLine}) // a background tool's own l
 
 **C** (`include/netclient.h`, a component of the ix world, ORD-167, ORD-178; it replaced the
 Rust crate, which is in this repository's history up to `28d62cf`). A world component builds it
-in through anvil/builder, beside ix/base and ix/platform:
+in through ix/builder, beside ix/base and ix/platform:
 
 ```c
 #include "netclient.h"
