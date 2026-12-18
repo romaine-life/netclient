@@ -272,6 +272,11 @@ struct netclient_request {
 
 struct netclient_response;
 
+// A call out is a door (kb ix-doors-declared-in-c-generated-at-build): a part compiled with PLATFORM_DOORS_ONLY has
+// none of the calls below that take a URL, only its OUTs, which the build made from its doors.h (ix/decl's
+// decl_doors.h) and which call these. A part still on anvil/builder's waiting list, whose calls out aren't all
+// declared yet, has them too (NETCLIENT_UNDECLARED_CALLS), and the manifest says so.
+#if !defined(PLATFORM_DOORS_ONLY) || defined(NETCLIENT_UNDECLARED_CALLS)
 // Sends req, retrying what is safe to retry and following redirects as Go's client does. On
 // success *out is the caller's to free with netclient_response_free.
 STATUS enum status netclient_send(struct netclient_client *c, const struct netclient_request *req,
@@ -280,6 +285,13 @@ STATUS enum status netclient_get(struct netclient_client *c, str url, struct net
                                  struct netclient_error *err);
 STATUS enum status netclient_post(struct netclient_client *c, str url, str content_type, str body,
                                   struct netclient_response **out, struct netclient_error *err);
+#else
+// One named anyway, in a declaration of a part's own, names a function nothing defines, so it doesn't link.
+#define netclient_send netclient_send_calls_out_by_an_undeclared_door
+#define netclient_get netclient_get_calls_out_by_an_undeclared_door
+#define netclient_post netclient_post_calls_out_by_an_undeclared_door
+#define netclient_ws_open netclient_ws_open_calls_out_by_an_undeclared_door
+#endif
 
 // The status code: 200.
 uint16_t netclient_response_status(const struct netclient_response *r);
@@ -342,8 +354,10 @@ struct netclient_ws;
 // whether or not the server took the upgrade: netclient_ws_status says which (101 when it did,
 // else the server's answer, as Go's websocket dialers return it with a bad handshake). A failure
 // reads as Go's *url.Error: `Get "<url>": <reason>`.
+#if !defined(PLATFORM_DOORS_ONLY) || defined(NETCLIENT_UNDECLARED_CALLS)
 STATUS enum status netclient_ws_open(struct netclient_client *c, const struct netclient_ws_request *req,
                                      struct netclient_ws **out, struct netclient_error *err);
+#endif
 // The status of the server's answer to the upgrade: 101 once it is a WebSocket.
 uint16_t netclient_ws_status(const struct netclient_ws *ws);
 // The status as Go's resp.Status has it: "101 Switching Protocols", "403 Forbidden".
