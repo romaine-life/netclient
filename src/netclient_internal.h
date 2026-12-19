@@ -46,7 +46,7 @@ struct netclient_clock *netclient_real_clock(void);
 void netclient_godur(struct buf *out, uint64_t ns);
 uint64_t netclient_godur_round(uint64_t ns);
 
-// Waits ms on a condition variable no one signals: a retry's pause with no cancel to end it.
+// Waits ms: a retry's pause with no cancel to end it (ix/retry's pause, on a stop no one stops).
 void netclient_pause_ms(uint64_t ms);
 // Milliseconds on the cancels' clock (real time, as Go's contexts keep).
 uint64_t netclient_now_ms(void);

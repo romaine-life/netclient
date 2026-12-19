@@ -33,6 +33,8 @@
 
 #include <base.h>
 #include <platform/ipc.h>
+// A cancel's stop (netclient_cancel_stop) is ix/retry's.
+#include <retry.h>
 
 // The bounds a zero in netclient_options takes, as the Go package has them.
 constexpr uint64_t netclient_default_dial_ms = 30'000;
@@ -79,6 +81,11 @@ enum netclient_ended netclient_cancel_ended(struct netclient_cancel *c);
 enum netclient_ended netclient_cancel_sleep(struct netclient_cancel *c, uint64_t ms);
 // Waits until it ends, and says why.
 enum netclient_ended netclient_cancel_wait(struct netclient_cancel *c);
+// A stop of ix/retry's, stopped when it ends by a cancel (its own, or one it was made from): the stop a
+// retry_ready_wait on something inside ix is given beside the cancel, so the cancel ends that wait at once. It is the
+// cancel's, made on the first ask and freed with it: a waiter holds the cancel while it waits. A deadline's end comes
+// with no one to stop it: a wait that must end with it is limited by it too.
+struct retry_stop *netclient_cancel_stop(struct netclient_cancel *c);
 
 // --- Errors ------------------------------------------------------------------------------------
 

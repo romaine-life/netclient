@@ -790,6 +790,39 @@ TEST(cancel_ends_a_wait_for_headers) {
     gate_finish(&s.gate);
 }
 
+// A cancel's stop ends ix/retry's wait beside it at once: its own cancel, its parent's, and one asked after the end.
+static bool never(void *context) {
+    (void)context;
+    return false;
+}
+
+TEST(a_cancel_s_stop_ends_a_wait_beside_it) {
+    struct netclient_cancel *parent = netclient_cancel_new();
+    struct netclient_cancel *child = netclient_cancel_child(parent);
+    struct retry_stop *stop = netclient_cancel_stop(child);
+    EXPECT(stop == netclient_cancel_stop(child)); // one, the cancel's
+    EXPECT(!retry_stopped(stop));
+    struct platform_thread *t = nullptr;
+    struct error terr;
+    CHECK(platform_thread_start(cancel_later, parent, 0, "cancel", &t, &terr) == status_ok);
+    struct retry_ready *r = retry_ready_new();
+    struct error err = {0};
+    uint64_t start = platform_timer_ms();
+    EXPECT(retry_ready_wait(r, STR("x"), 60000, stop, never, nullptr, &err) == status_failed);
+    EXPECT(platform_timer_ms() - start < 30000);
+    EXPECT(retry_stopped(stop));
+    EXPECT(netclient_cancel_ended(child) == netclient_ended_canceled);
+    platform_thread_join(t);
+    // asked once it has ended: stopped already
+    struct netclient_cancel *ended = netclient_cancel_new();
+    netclient_cancel_cancel(ended);
+    EXPECT(retry_stopped(netclient_cancel_stop(ended)));
+    retry_ready_free(r);
+    netclient_cancel_unref(ended);
+    netclient_cancel_unref(child);
+    netclient_cancel_unref(parent);
+}
+
 // A request whose cancel has already ended sends nothing.
 TEST(cancelled_before_sending_sends_nothing) {
     struct server *srv = server_start(ok, nullptr);

@@ -23,6 +23,7 @@ struct netclient_cancel {
     size_t child_count, child_cap;
     CURLM **watchers;
     size_t watcher_count, watcher_cap;
+    struct retry_stop *stop; // netclient_cancel_stop's, made on the first ask; stopped at its end
 };
 
 str netclient_ended_text(enum netclient_ended why) {
@@ -124,6 +125,7 @@ void netclient_cancel_unref(struct netclient_cancel *c) {
     }
     ALLOC_DROP(alloc_heap(), c->children, c->child_cap);
     ALLOC_DROP(alloc_heap(), c->watchers, c->watcher_cap);
+    retry_stop_free(c->stop);
     platform_cond_finish(&c->cond);
     platform_mutex_finish(&c->lock);
     ALLOC_DROP(alloc_heap(), c, 1);
@@ -153,7 +155,11 @@ static void cancel_end(struct netclient_cancel *c, enum netclient_ended why) {
     }
     size_t taken = c->child_count;
     platform_cond_broadcast(&c->cond);
+    struct retry_stop *stop = c->stop;
     platform_mutex_unlock(&c->lock);
+    if (stop != nullptr) {
+        retry_stop_now(stop);
+    }
     for (size_t i = 0; i < n; i++) {
         cancel_end(children[i], why);
         netclient_cancel_unref(children[i]);
@@ -186,6 +192,22 @@ enum netclient_ended netclient_cancel_ended(struct netclient_cancel *c) {
         platform_mutex_unlock(&c->lock);
     }
     return why;
+}
+
+struct retry_stop *netclient_cancel_stop(struct netclient_cancel *c) {
+    platform_mutex_lock(&c->lock);
+    bool made = c->stop == nullptr;
+    if (made) {
+        c->stop = retry_stop_new();
+    }
+    struct retry_stop *stop = c->stop;
+    bool ended = c->ended != netclient_ended_not;
+    platform_mutex_unlock(&c->lock);
+    // One made after the end is stopped here; one made before is stopped by cancel_end, which sees it under the lock.
+    if (made && ended) {
+        retry_stop_now(stop);
+    }
+    return stop;
 }
 
 uint64_t netclient_cancel_deadline(struct netclient_cancel *c) {

@@ -11,6 +11,9 @@ ix/logline
 ix/zlib-world
 # A door's far end, which a redirect and a client's local socket are checked against (decl_doors.h).
 ix/decl
+# A pause with no cancel to end it, and the stop a cancel gives a wait beside it, are ix/retry's (src/time.c,
+# src/cancel.c).
+ix/retry
 curl
 mbedtls
 nghttp2
