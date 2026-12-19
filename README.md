@@ -108,11 +108,11 @@ What a later port relies on:
   (`alloc_c_malloc` and the rest, ix/base#6), so a test build's leak report counts them too; `netclient_outside_start` wires
   them once per process, before the first client. On Windows the trusted roots are the ROOT store's certificates, handed to curl as one
   PEM bundle; on Linux, the first of the distributions' bundles that Go's crypto/x509 looks for.
-- **Its OS calls are in one file, `src/os.c`,** marked `// house: os` (kb c-world-platforms): the
-  words an OS error code reads as, the certificates the OS trusts, and, on Windows, the socket
-  curl connects on, opened there so a refused loopback connection fails at once as Go's dialer
-  makes it. Paths and text are
-  UTF-8, UTF-16 to Windows. `src/body.c`, `src/client.c`, `src/transfer.c`, `src/url.c` and `src/ws.c`, which
+- **It calls the OS through ix/platform** (kb c-world-platforms; its own OS file moved there on
+  2026-12-19): the words an OS error code reads as (`platform_error_words`), whether DNS says no
+  such name, the certificates the OS trusts (`platform_trusted_roots`, its PEM's base64 ix/base's),
+  and, on Windows, the socket curl connects on (`platform_net_socket`), opened so a refused
+  loopback connection fails at once as Go's dialer makes it. `src/os.c` hands them to curl. `src/body.c`, `src/client.c`, `src/transfer.c`, `src/url.c` and `src/ws.c`, which
   read what a server sends, are marked `// house: counter`.
 
 Like Go's `http.Client`, it follows up to 10 redirects (dropping a credential on a move to

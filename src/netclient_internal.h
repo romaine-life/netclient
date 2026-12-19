@@ -76,7 +76,7 @@ void netclient_fault_short(struct buf *out, const struct netclient_error *e);
 void netclient_quote(struct buf *out, str s);
 
 // The OS's words for an error code curl saw (CURLINFO_OS_ERRNO), as Go words them: Windows' own
-// sentence, or on Unix strerror lowercased. Whether it is a timeout. os.c.
+// sentence, or on Unix strerror lowercased. Whether it is a timeout. os.c, on ix/platform's calls.
 void netclient_os_reason(struct buf *out, long code);
 bool netclient_os_timeout(long code);
 // Whether DNS says there is no such name as host, rather than not answering. Asked after a lookup failed,
@@ -92,7 +92,7 @@ extern const char netclient_read_op[], netclient_write_op[], netclient_connect_o
 // itself calls it first.
 void netclient_outside_start(void);
 
-// --- TLS and sockets (os.c, tls_threads.c) --------------------------------------------------------
+// --- TLS and sockets (os.c on ix/platform, tls_threads.c) ---------------------------------------
 
 // Once per process before curl: mbedTLS's memory from base, and its mutexes and condition
 // variables as platform's.
@@ -100,20 +100,6 @@ void netclient_tls_start(void);
 // How curl reaches the OS's trusted roots: on Windows a PEM bundle of the ROOT store (blob), on
 // Linux the distribution's bundle file (path). Made once per process. False with the reason in err.
 bool netclient_os_roots(struct curl_blob *blob, const char **path, struct error *err);
-#ifdef _WIN32
-// How the bundle's roots were opened on Windows: the machine's ROOT store read-only (so a service's
-// virtual account can read it, ORD-1171), then the user's roots the machine lacks, if the account
-// has a store of its own (user_error is why not).
-struct netclient_os_roots_how {
-    bool machine_store;
-    bool writable;
-    size_t machine_roots;
-    size_t user_roots;
-    long user_error;
-};
-// After netclient_os_roots has made the bundle.
-void netclient_os_roots_opened(struct netclient_os_roots_how *out);
-#endif
 // Windows: a socket that to a loopback address doesn't send its SYN again after a refusal, so a
 // closed local port fails at once (Go's dialer); elsewhere curl's own.
 // clientp is the transfer: for a client whose socket is a named pipe, the pipe's relayed stream,
