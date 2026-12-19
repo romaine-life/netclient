@@ -152,6 +152,45 @@ enum status netclient_tls_trust_new(str extra_pem, struct netclient_tls_trust **
     return result;
 }
 
+enum status netclient_tls_trust_only(str ca_pem, struct netclient_tls_trust **out, struct error *err) {
+    *out = nullptr;
+    struct error ready;
+    if (netclient_crypto_start(&ready) != status_ok) {
+        error_set(err, "%s", ready.text);
+        return status_failed;
+    }
+    if (!tls_has_certificate(ca_pem)) {
+        error_set(err, "no certificate in it");
+        return status_failed;
+    }
+    struct netclient_tls_trust *t = ALLOC_ZEROED(alloc_heap(), struct netclient_tls_trust, 1);
+    mbedtls_ssl_config_init(&t->config);
+    mbedtls_x509_crt_init(&t->roots);
+    mbedtls_x509_crt_init(&t->pinned);
+    mbedtls_x509_crt_init(&t->own);
+    mbedtls_pk_init(&t->own_key);
+    // Nothing pinned: the chain and the name must check out against these roots, and no others.
+    int r = netclient_tls_parse(&t->roots, ca_pem);
+    if (r != 0) {
+        error_set(err, "a certificate in it didn't read (mbedTLS said %s%x)", r < 0 ? "-0x" : "",
+                  (unsigned)(r < 0 ? -r : r));
+        netclient_tls_trust_free(t);
+        return status_failed;
+    }
+    r = mbedtls_ssl_config_defaults(&t->config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                    MBEDTLS_SSL_PRESET_DEFAULT);
+    if (r != 0) {
+        error_set(err, "TLS's settings were refused: mbedTLS said -0x%04x", (unsigned)-r);
+        netclient_tls_trust_free(t);
+        return status_failed;
+    }
+    mbedtls_ssl_conf_min_tls_version(&t->config, MBEDTLS_SSL_VERSION_TLS1_3);
+    mbedtls_ssl_conf_authmode(&t->config, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(&t->config, &t->roots, nullptr);
+    *out = t;
+    return status_ok;
+}
+
 void netclient_tls_trust_free(struct netclient_tls_trust *t) {
     if (t == nullptr) {
         return;

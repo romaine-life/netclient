@@ -300,6 +300,46 @@ TEST(a_pinned_certificate_is_accepted_whatever_its_name) {
     netclient_tls_trust_free(trust);
 }
 
+// A service of the house's own: its CA alone, TLS 1.3, the name checked.
+TEST(a_trust_of_one_ca_alone_takes_its_server) {
+    struct server *srv = server_start(mode_echo, other);
+    struct netclient_tls_trust *trust = nullptr;
+    struct error err = {0};
+    CHECK_EQ(netclient_tls_trust_only(cert, &trust, &err), status_ok);
+    struct platform_stream s = dial(srv);
+    struct netclient_tls *tls = nullptr;
+    enum netclient_tls_failure why = netclient_tls_io;
+    CHECK_EQ(netclient_tls_open(s, STR("localhost"), trust, 10'000, &tls, &why, &err), status_ok);
+    CHECK_EQ(netclient_tls_write(tls, STR("hi\n"), 10'000, &why, &err), status_ok);
+    char chunk[16];
+    size_t n = 0;
+    CHECK_EQ(netclient_tls_read(tls, chunk, sizeof chunk, 10'000, &n, &why, &err), status_ok);
+    EXPECT_STR_EQ(((str){chunk, n}), STR("hi\n"));
+    netclient_tls_free(tls);
+    platform_stream_close(&s);
+    server_stop(srv);
+    netclient_tls_trust_free(trust);
+}
+
+// What the OS trusts (the test's stand-in roots, which would take this server) counts for nothing.
+TEST(a_trust_of_one_ca_alone_refuses_what_the_os_trusts) {
+    struct server *srv = server_start(mode_hushed, cert);
+    struct netclient_tls_trust *trust = nullptr;
+    struct error err = {0};
+    CHECK_EQ(netclient_tls_trust_only(other, &trust, &err), status_ok);
+    struct platform_stream s = dial(srv);
+    struct netclient_tls *tls = nullptr;
+    enum netclient_tls_failure why = netclient_tls_io;
+    CHECK_EQ(netclient_tls_open(s, STR("localhost"), trust, 10'000, &tls, &why, &err), status_failed);
+    EXPECT_EQ(why, netclient_tls_certificate);
+    EXPECT_STR_EQ(str_from(err.text), STR("x509: certificate signed by unknown authority"));
+    platform_stream_close(&s);
+    server_stop(srv);
+    netclient_tls_trust_free(trust);
+    EXPECT_EQ(netclient_tls_trust_only(STR("not a certificate"), &trust, &err), status_failed);
+    EXPECT_STR_EQ(str_from(err.text), STR("no certificate in it"));
+}
+
 TEST(an_own_certificate_must_hold_a_certificate) {
     struct netclient_tls_trust *t = nullptr;
     struct error err = {0};

@@ -414,6 +414,10 @@ struct netclient_tls_trust;
 // certificate fails ("no certificate in it"), as does one with a certificate that doesn't read. Its
 // own is freed with netclient_tls_trust_free.
 STATUS enum status netclient_tls_trust_new(str extra_pem, struct netclient_tls_trust **out, struct error *err);
+// The CA certificates of ca_pem alone, and nothing of the OS's: a service of the house's own under its own CA (the
+// Claude service, ix/claude-call), whose certificate must chain to one of them and name the host. TLS 1.3 only. Fails
+// as netclient_tls_trust_new does for a ca_pem without a certificate or with one that doesn't read.
+STATUS enum status netclient_tls_trust_only(str ca_pem, struct netclient_tls_trust **out, struct error *err);
 // What a server that asks for a certificate is shown: cert_pem's and its key. Once, before the first
 // stream.
 STATUS enum status netclient_tls_trust_identity(struct netclient_tls_trust *t, str cert_pem, str key_pem,
