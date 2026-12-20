@@ -1,7 +1,8 @@
 // The TLS stream (ORD-392): against a local mbedTLS server, a stream checks the server's certificate
 // and its name, accepts a pinned certificate whatever its name, reads and writes through TLS, sees
 // the server's end, and keeps every wait within the caller's limit; and a client's pin over curl takes a wss://
-// server's self-signed certificate whatever its name, and nothing else.
+// server's self-signed certificate whatever its name, and nothing else; and a pairing client takes the one shown and
+// hands it back, its handshake still checked.
 #include "../src/netclient_internal.h"
 
 #include <test_harness.h>
@@ -489,6 +490,85 @@ TEST(a_pin_takes_no_other_certificate_and_checks_the_handshake) {
     CHECK_EQ(wss_open(nullptr, STR("not a certificate"), STR(""), &c, &ws, &err), status_failed);
     EXPECT(said(&err, STR("the pinned certificate didn't read")));
     netclient_client_free(c);
+    buf_drop(&mine);
+    buf_drop(&my_key);
+}
+
+// --- Pairing, over curl: the one exception to "never any certificate", where a person confirms on the device ------
+
+// A pairing client's WebSocket takes a self-signed certificate at an address it doesn't name, and hands it back as
+// PEM, byte for byte the server's; a client pinned to that then gets through. A client not pairing hands none back.
+TEST(pairing_takes_the_certificate_shown_and_hands_it_back) {
+    struct server *srv = server_start(mode_answer, STR(""));
+    struct netclient_client *c = netclient_client_new(&(struct netclient_options){.no_retry = true, .pairing = true});
+    struct buf url, pem;
+    buf_init(&url, alloc_heap());
+    buf_init(&pem, alloc_heap());
+    buf_format(&url, "wss://127.0.0.1:%u/api/v2/channels/samsung.remote.control", (unsigned)srv->port);
+    struct netclient_ws *ws = nullptr;
+    struct netclient_error err;
+    CHECK_EQ(netclient_ws_open(c, &(struct netclient_ws_request){.url = buf_str(&url)}, &ws, &err), status_ok);
+    EXPECT_EQ(netclient_ws_status(ws), 403);
+    CHECK(netclient_ws_presented(ws, &pem));
+    EXPECT_STR_EQ(buf_str(&pem), cert);
+    netclient_ws_free(ws);
+    netclient_client_free(c);
+    server_stop(srv);
+
+    // Pinned to what pairing kept: the same server is taken.
+    srv = server_start(mode_answer, STR(""));
+    CHECK_EQ(wss_open(srv, buf_str(&pem), STR(""), &c, &ws, &err), status_ok);
+    EXPECT_EQ(netclient_ws_status(ws), 403);
+    buf_clear(&pem);
+    EXPECT(!netclient_ws_presented(ws, &pem));
+    EXPECT_EQ(pem.len, 0u);
+    netclient_ws_free(ws);
+    netclient_client_free(c);
+    server_stop(srv);
+
+    // A response's: an https call through a pairing client.
+    srv = server_start(mode_answer, STR(""));
+    c = netclient_client_new(&(struct netclient_options){.no_retry = true, .pairing = true});
+    buf_clear(&url);
+    buf_format(&url, "https://127.0.0.1:%u/api/v2/", (unsigned)srv->port);
+    struct netclient_response *r = nullptr;
+    CHECK_EQ(netclient_get(c, buf_str(&url), &r, &err), status_ok);
+    EXPECT_EQ(netclient_response_status(r), 403);
+    CHECK(netclient_response_presented(r, &pem));
+    EXPECT_STR_EQ(buf_str(&pem), cert);
+    netclient_response_free(r);
+    netclient_client_free(c);
+    server_stop(srv);
+    buf_drop(&url);
+    buf_drop(&pem);
+}
+
+// Pairing still checks the handshake: a server showing a certificate whose key it doesn't hold is refused, and nothing
+// is handed back. A pairing client given a pin sends nothing.
+TEST(pairing_checks_the_handshake_and_pins_nothing) {
+    struct error started;
+    CHECK(netclient_crypto_start(&started) == status_ok);
+    struct buf mine, my_key;
+    buf_init(&mine, alloc_heap());
+    buf_init(&my_key, alloc_heap());
+    CHECK_EQ(netclient_tls_identity_new(STR("tv.example"), &mine, &my_key, &started), status_ok);
+    struct server *srv = server_start_as(mode_answer, STR(""), cert, buf_str(&my_key));
+    struct netclient_client *c = netclient_client_new(&(struct netclient_options){.no_retry = true, .pairing = true});
+    struct buf url;
+    buf_init(&url, alloc_heap());
+    buf_format(&url, "wss://127.0.0.1:%u/api/v2/channels/samsung.remote.control", (unsigned)srv->port);
+    struct netclient_ws *ws = nullptr;
+    struct netclient_error err;
+    CHECK_EQ(netclient_ws_open(c, &(struct netclient_ws_request){.url = buf_str(&url)}, &ws, &err), status_failed);
+    EXPECT_EQ(err.fault, netclient_fault_tls);
+    netclient_client_free(c);
+    server_stop(srv);
+
+    c = netclient_client_new(&(struct netclient_options){.no_retry = true, .pairing = true, .pinned_pem = cert});
+    CHECK_EQ(netclient_ws_open(c, &(struct netclient_ws_request){.url = buf_str(&url)}, &ws, &err), status_failed);
+    EXPECT(said(&err, STR("a pairing client pins no certificate")));
+    netclient_client_free(c);
+    buf_drop(&url);
     buf_drop(&mine);
     buf_drop(&my_key);
 }

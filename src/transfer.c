@@ -227,6 +227,7 @@ void netclient_transfer_free(struct netclient_transfer *t) {
     buf_drop(&t->heads.text);
     ALLOC_DROP(t->a, t->heads.items, t->heads.cap);
     buf_drop(&t->pending);
+    buf_drop(&t->presented);
     ALLOC_DROP(t->a, t, 1);
 }
 
@@ -355,6 +356,19 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     if (c->has_unix_socket) {
         // A Unix socket in place of the URL's host and port (curl copies the path).
         SET(CURLOPT_UNIX_SOCKET_PATH, c->unix_socket.ptr);
+    }
+    // Pairing: whatever certificate the server shows is taken and kept (netclient_tls_pair_setup), on a new
+    // connection and with no TLS session taken up again, so this transfer's handshake shows it. mbedTLS still wants a
+    // chain before it checks anything: the roots below, which count for nothing here.
+    if (c->pairing) {
+        if (c->has_pinned) {
+            netclient_fault(err, netclient_fault_other, "a pairing client pins no certificate");
+            return status_failed;
+        }
+        SET(CURLOPT_FRESH_CONNECT, 1L);
+        SET(CURLOPT_SSL_SESSIONID_CACHE, 0L);
+        SET(CURLOPT_SSL_CTX_FUNCTION, netclient_tls_pair_setup);
+        SET(CURLOPT_SSL_CTX_DATA, t);
     }
     // The certificates: the one pinned, the client's own, a test's, or what the OS trusts. The pinned one is
     // mbedTLS's chain too, which it wants one of before it checks anything.
@@ -505,6 +519,7 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
     buf_init(&t->reason, c->a);
     buf_init(&t->heads.text, c->a);
     buf_init(&t->pending, c->a);
+    buf_init(&t->presented, c->a);
     t->url = curl_url_dup(req->url);
     t->easy = curl_easy_init();
     t->multi = curl_multi_init();

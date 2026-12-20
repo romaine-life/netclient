@@ -88,7 +88,11 @@ What a later port relies on:
   against the host. `pinned_pem` is the one certificate a server must show, byte for byte, and
   nothing else: a device that makes its own and names no host of ours (the Samsung TV's `wss://`),
   taken whatever its name, issuer or dates, the handshake's signature still checked with its key
-  (`test/tls_test.c`, against a stand-in with a self-signed certificate). `unix_socket` is a transport
+  (`test/tls_test.c`, against a stand-in with a self-signed certificate). `pairing` is the one exception to "never
+  any certificate": whatever certificate the server shows is taken, the handshake's signature still checked, and
+  handed back as PEM (`netclient_response_presented`, `netclient_ws_presented`), for a device that lets a client in
+  only once a person confirms it on the device itself (the TV's Allow); the caller keeps it at once and pins every
+  later connection to it. `unix_socket` is a transport
   whose `DialContext` dials "unix": every request goes to that socket (Docker's API), the URL's host
   only its `Host` header.
 - **Cancels** (`struct netclient_cancel`) are Go's contexts: `netclient_cancel_new`,

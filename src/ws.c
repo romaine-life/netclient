@@ -31,6 +31,10 @@ str netclient_ws_status_line(const struct netclient_ws *ws) {
     return buf_str(&ws->status_line);
 }
 
+bool netclient_ws_presented(const struct netclient_ws *ws, struct buf *pem) {
+    return netclient_tls_pem(pem, buf_str(&ws->t->presented));
+}
+
 bool netclient_ws_header(const struct netclient_ws *ws, str name, str *value) {
     return netclient_heads_get(&ws->t->heads, name, value);
 }

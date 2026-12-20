@@ -21,6 +21,7 @@ struct netclient_response {
     struct buf status_line;
     struct buf url;
     struct buf validator, etag;
+    struct buf presented; // a pairing client's: the certificate (DER) the server showed as its own
     struct netclient_heads heads;
     z_stream z; // gzip, unpacked as it is read
     struct netclient_error pending; // when pending_set
@@ -97,6 +98,8 @@ struct netclient_response *netclient_respond(struct netclient_call *call, struct
     buf_init(&r->url, a);
     buf_init(&r->validator, a);
     buf_init(&r->etag, a);
+    buf_init(&r->presented, a);
+    buf_put(&r->presented, buf_str(&t->presented));
     r->status = t->status;
     netclient_status_line(&r->status_line, t->status, buf_str(&t->reason));
     str encoding = header_or_empty(&t->heads, STR("Content-Encoding"));
@@ -213,6 +216,10 @@ str netclient_response_url(const struct netclient_response *r) {
 
 uint64_t netclient_response_delivered(const struct netclient_response *r) {
     return r->n;
+}
+
+bool netclient_response_presented(const struct netclient_response *r, struct buf *pem) {
+    return netclient_tls_pem(pem, buf_str(&r->presented));
 }
 
 // The body's bytes as they come off the stream, unpacked when gzip.
@@ -459,5 +466,6 @@ void netclient_response_free(struct netclient_response *r) {
     buf_drop(&r->url);
     buf_drop(&r->validator);
     buf_drop(&r->etag);
+    buf_drop(&r->presented);
     ALLOC_DROP(r->a, r, 1);
 }

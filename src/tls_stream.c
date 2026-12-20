@@ -10,6 +10,7 @@
 #undef MBEDTLS_THREADING_C
 #undef MBEDTLS_THREADING_ALT
 
+#include <mbedtls/pem.h>
 #include <mbedtls/platform_util.h>
 #include <string.h>
 
@@ -299,6 +300,45 @@ CURLcode netclient_tls_pin_setup(CURL *curl, void *ssl_ctx, void *userptr) {
     // In place of curl's own check, which would hold the name against the host.
     mbedtls_ssl_conf_verify(ssl_ctx, tls_pin_verify, userptr);
     return CURLE_OK;
+}
+
+// --- Pairing (netclient_options' pairing): the one exception to "never any certificate" --------------------------
+
+// mbedTLS asks this of each certificate the server shows, its own (depth 0) last: its own is taken whatever is said
+// of it, and kept for the caller to pin from then on. Nothing is said of those above it either. The handshake's
+// signature is checked with its key all the same, so what is kept is the certificate of the end that holds its key.
+static int tls_pair_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
+    struct netclient_transfer *t = ctx;
+    *flags = 0;
+    if (depth == 0) {
+        buf_clear(&t->presented);
+        buf_put(&t->presented, (str){(const char *)crt->raw.p, crt->raw.len});
+    }
+    return 0;
+}
+
+CURLcode netclient_tls_pair_setup(CURL *curl, void *ssl_ctx, void *userptr) {
+    (void)curl;
+    mbedtls_ssl_conf_verify(ssl_ctx, tls_pair_verify, userptr);
+    return CURLE_OK;
+}
+
+bool netclient_tls_pem(struct buf *out, str der) {
+    if (der.len == 0) {
+        return false;
+    }
+    static const char begin[] = "-----BEGIN CERTIFICATE-----\n", end[] = "-----END CERTIFICATE-----\n";
+    size_t need = 0;
+    (void)mbedtls_pem_write_buffer(begin, end, (const unsigned char *)der.ptr, der.len, nullptr, 0, &need);
+    buf_reserve(out, need);
+    size_t wrote = 0;
+    if (mbedtls_pem_write_buffer(begin, end, (const unsigned char *)der.ptr, der.len,
+                                 (unsigned char *)&out->ptr[out->len], need, &wrote) != 0 ||
+        wrote == 0) {
+        fault("a certificate's PEM wasn't written");
+    }
+    out->len = netclient_plus(out->len, wrote - 1); // its count holds the terminating zero
+    return true;
 }
 
 // --- The socket under mbedTLS ----------------------------------------------------------------------

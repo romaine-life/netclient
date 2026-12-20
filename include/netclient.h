@@ -222,9 +222,20 @@ struct netclient_options {
     // device that makes its own and names no host of ours (the Samsung TV's, which a door's secret
     // holds). It is taken whatever its name, issuer or dates say; the handshake's signature is still
     // checked with its key, so only the one that holds the key gets through. Neither roots_pem nor
-    // the OS's roots count then. Never "any certificate". Empty for none. Copied, as roots_pem; one
-    // that doesn't read fails each call ("the pinned certificate didn't read").
+    // the OS's roots count then. Never "any certificate", with one exception: pairing, below. Empty for
+    // none. Copied, as roots_pem; one that doesn't read fails each call ("the pinned certificate didn't
+    // read").
     str pinned_pem;
+    // Pairing: the one exception to "never any certificate". Whatever certificate a server shows as
+    // its own is taken, whatever its name, issuer or dates, and handed back as PEM
+    // (netclient_response_presented, netclient_ws_presented); the handshake's signature is still
+    // checked with its key. It is for a device that makes its own certificate and lets a client in
+    // only once a person confirms it on the device itself (the Samsung TV's Allow): that person is
+    // what pairing trusts, and the caller keeps the certificate at once and pins every later
+    // connection to it (pinned_pem), so no other connection is ever taken this way. Each call makes a
+    // new connection, with no TLS session taken up again, so each is shown the certificate.
+    // A pairing client pins nothing: one given pinned_pem fails each call.
+    bool pairing;
     // The Unix socket every request connects to in place of its URL's host and port, as Go's
     // transport with a DialContext that dials "unix": Docker's API on /var/run/docker.sock. The
     // URL still names the host its Host header carries. Empty for TCP. Copied, as roots_pem. On
@@ -337,6 +348,10 @@ STATUS enum status netclient_response_read_all(struct netclient_response *r, str
 STATUS enum status netclient_response_discard(struct netclient_response *r, uint64_t limit, struct netclient_error *err);
 // Bytes of the body delivered so far.
 uint64_t netclient_response_delivered(const struct netclient_response *r);
+// The certificate the server showed as its own on a pairing client's call (netclient_options'
+// pairing), as PEM, appended to pem. False, with nothing appended, when none was taken: a client not
+// pairing, or a call without TLS.
+bool netclient_response_presented(const struct netclient_response *r, struct buf *pem);
 // Frees it, closing its connection unless its body was read to its end.
 void netclient_response_free(struct netclient_response *r);
 
@@ -388,6 +403,8 @@ str netclient_ws_status_line(const struct netclient_ws *ws);
 // A header of the server's answer, its name in any case: Sec-WebSocket-Protocol says the
 // subprotocol it chose.
 bool netclient_ws_header(const struct netclient_ws *ws, str name, str *value);
+// The certificate the server showed as its own, as netclient_response_presented has it.
+bool netclient_ws_presented(const struct netclient_ws *ws, struct buf *pem);
 // Sends one message of kind (text, binary, close, ping or pong) with data as its payload, whole.
 STATUS enum status netclient_ws_send(struct netclient_ws *ws, enum netclient_ws_kind kind, str data,
                                      struct netclient_error *err);

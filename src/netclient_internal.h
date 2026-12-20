@@ -125,6 +125,8 @@ struct netclient_client {
     struct buf pinned;
     struct netclient_tls_pin *pin;
     bool has_pinned;
+    // Pairing (netclient_options' pairing): each transfer takes the certificate shown, and keeps it.
+    bool pairing;
     struct buf unix_socket; // NUL-terminated, when has_unix_socket
     bool has_unix_socket;
     // Windows: unix_socket is a named pipe (tailscaled's LocalAPI, ORD-510), each connection the
@@ -251,6 +253,8 @@ struct netclient_transfer {
     bool heads_done;
     struct buf pending;
     size_t pending_at;
+    // A pairing client's: the certificate (DER) the server showed as its own, as its handshake took it.
+    struct buf presented;
     // The request went out on a connection (curl's prerequest callback ran).
     bool sent;
     bool h2;
@@ -276,6 +280,12 @@ void netclient_tls_pin_free(struct netclient_tls_pin *p);
 // curl's TLS setup callback (CURLOPT_SSL_CTX_FUNCTION) for a client with a pin, userptr the pin: the server's own
 // certificate is taken when it is the pinned one byte for byte, and refused otherwise, whatever the roots say.
 CURLcode netclient_tls_pin_setup(CURL *curl, void *ssl_ctx, void *userptr);
+// curl's TLS setup callback for a pairing client, userptr the transfer: the server's own certificate is taken whatever
+// is said of it, and kept in the transfer's presented; the handshake's signature is still checked with its key.
+CURLcode netclient_tls_pair_setup(CURL *curl, void *ssl_ctx, void *userptr);
+// A certificate's DER as PEM, appended to out (mbedTLS's PEM writer, as the identities' certificates are written);
+// false, with nothing appended, for none.
+bool netclient_tls_pem(struct buf *out, str der);
 
 // One attempt of req: its answer's headers in *out, or a fault in err. *sent says whether a
 // connection was made, after which some of the request may have reached the server.

@@ -89,6 +89,7 @@ struct netclient_client *netclient_client_timed(const struct netclient_options *
         c->pin = netclient_tls_pin_new(o->pinned_pem);
         c->has_pinned = true;
     }
+    c->pairing = o->pairing;
     if (o->unix_socket.len > 0) {
         buf_init(&c->unix_socket, a);
         buf_put(&c->unix_socket, o->unix_socket);
