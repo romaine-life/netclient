@@ -84,7 +84,11 @@ What a later port relies on:
   `Idempotent`, `netclient_replay_never` its `NoReplay`), `cancel` (Go's request context) and
   `idle_ms` (its own idle limit). `redirects = netclient_redirects_never` is Go's
   `CheckRedirect` returning `ErrUseLastResponse`. `roots_pem` is the transport's
-  `TLSClientConfig.RootCAs`: certificates trusted in place of the OS's. `unix_socket` is a transport
+  `TLSClientConfig.RootCAs`: certificates trusted in place of the OS's, their names still held
+  against the host. `pinned_pem` is the one certificate a server must show, byte for byte, and
+  nothing else: a device that makes its own and names no host of ours (the Samsung TV's `wss://`),
+  taken whatever its name, issuer or dates, the handshake's signature still checked with its key
+  (`test/tls_test.c`, against a stand-in with a self-signed certificate). `unix_socket` is a transport
   whose `DialContext` dials "unix": every request goes to that socket (Docker's API), the URL's host
   only its `Host` header.
 - **Cancels** (`struct netclient_cancel`) are Go's contexts: `netclient_cancel_new`,

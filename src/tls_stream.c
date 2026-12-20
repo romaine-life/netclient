@@ -220,17 +220,19 @@ enum status netclient_tls_trust_identity(struct netclient_tls_trust *t, str cert
     return status_ok;
 }
 
-// Whether crt is, byte for byte, one of the caller's own certificates.
-static bool tls_pinned(const struct netclient_tls_trust *t, const mbedtls_x509_crt *crt) {
-    if (!t->has_pinned) {
-        return false;
-    }
-    for (const mbedtls_x509_crt *p = &t->pinned; p != nullptr && p->raw.p != nullptr; p = p->next) {
+// Whether crt is, byte for byte, one of list's certificates.
+static bool tls_one_of(const mbedtls_x509_crt *list, const mbedtls_x509_crt *crt) {
+    for (const mbedtls_x509_crt *p = list; p != nullptr && p->raw.p != nullptr; p = p->next) {
         if (p->raw.len == crt->raw.len && memcmp(p->raw.p, crt->raw.p, crt->raw.len) == 0) {
             return true;
         }
     }
     return false;
+}
+
+// Whether crt is, byte for byte, one of the caller's own certificates.
+static bool tls_pinned(const struct netclient_tls_trust *t, const mbedtls_x509_crt *crt) {
+    return t->has_pinned && tls_one_of(&t->pinned, crt);
 }
 
 // mbedTLS asks this of each certificate of the chain, the server's own (depth 0) last. A pinned one
@@ -251,6 +253,52 @@ static int tls_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *fla
     }
     s->above = 0;
     return 0;
+}
+
+// --- A client's pin (netclient_options' pinned_pem), for its calls over curl ------------------------
+
+struct netclient_tls_pin {
+    mbedtls_x509_crt crt;
+};
+
+struct netclient_tls_pin *netclient_tls_pin_new(str pem) {
+    struct netclient_tls_pin *p = ALLOC_ZEROED(alloc_heap(), struct netclient_tls_pin, 1);
+    mbedtls_x509_crt_init(&p->crt);
+    if (!tls_has_certificate(pem) || netclient_tls_parse(&p->crt, pem) != 0) {
+        netclient_tls_pin_free(p);
+        return nullptr;
+    }
+    return p;
+}
+
+void netclient_tls_pin_free(struct netclient_tls_pin *p) {
+    if (p == nullptr) {
+        return;
+    }
+    mbedtls_x509_crt_free(&p->crt);
+    ALLOC_DROP(alloc_heap(), p, 1);
+}
+
+// mbedTLS asks this of each certificate the server shows, its own (depth 0) last: its own is taken when it is the
+// pinned one, whatever its name, issuer or dates, and refused as from nobody trusted otherwise. What is said of the
+// certificates above it counts for nothing. The handshake's signature is checked with the key either way.
+static int tls_pin_verify(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t *flags) {
+    const struct netclient_tls_pin *p = ctx;
+    if (depth > 0) {
+        *flags = 0;
+    } else if (tls_one_of(&p->crt, crt)) {
+        *flags = 0;
+    } else {
+        *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+    }
+    return 0;
+}
+
+CURLcode netclient_tls_pin_setup(CURL *curl, void *ssl_ctx, void *userptr) {
+    (void)curl;
+    // In place of curl's own check, which would hold the name against the host.
+    mbedtls_ssl_conf_verify(ssl_ctx, tls_pin_verify, userptr);
+    return CURLE_OK;
 }
 
 // --- The socket under mbedTLS ----------------------------------------------------------------------

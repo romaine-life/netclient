@@ -218,6 +218,13 @@ struct netclient_options {
     // TLSClientConfig.RootCAs: a server of one's own, the home cluster's API under its own CA.
     // Empty for the OS's. Copied; the caller's may go once the client is made.
     str roots_pem;
+    // The one certificate (PEM) a server must show as its own, byte for byte, and nothing else: a
+    // device that makes its own and names no host of ours (the Samsung TV's, which a door's secret
+    // holds). It is taken whatever its name, issuer or dates say; the handshake's signature is still
+    // checked with its key, so only the one that holds the key gets through. Neither roots_pem nor
+    // the OS's roots count then. Never "any certificate". Empty for none. Copied, as roots_pem; one
+    // that doesn't read fails each call ("the pinned certificate didn't read").
+    str pinned_pem;
     // The Unix socket every request connects to in place of its URL's host and port, as Go's
     // transport with a DialContext that dials "unix": Docker's API on /var/run/docker.sock. The
     // URL still names the host its Host header carries. Empty for TCP. Copied, as roots_pem. On

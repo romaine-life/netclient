@@ -1,6 +1,7 @@
 // The TLS stream (ORD-392): against a local mbedTLS server, a stream checks the server's certificate
 // and its name, accepts a pinned certificate whatever its name, reads and writes through TLS, sees
-// the server's end, and keeps every wait within the caller's limit.
+// the server's end, and keeps every wait within the caller's limit; and a client's pin over curl takes a wss://
+// server's self-signed certificate whatever its name, and nothing else.
 #include "../src/netclient_internal.h"
 
 #include <test_harness.h>
@@ -16,6 +17,7 @@
 #undef MBEDTLS_THREADING_C
 #undef MBEDTLS_THREADING_ALT
 
+#include <stdio.h>
 #include <string.h>
 
 #include <platform/core.h>
@@ -56,6 +58,7 @@ enum mode : uint8_t {
     mode_echo,   // the handshake, then one line back as it came, then close_notify
     mode_quiet,  // nothing at all: no handshake
     mode_hushed, // the handshake, then nothing
+    mode_answer, // the handshake, then an HTTP request read to its blank line and answered 403, then close_notify
 };
 
 struct server {
@@ -104,6 +107,14 @@ static void server_wait_end(struct server *srv) {
     }
 }
 
+// Whether what came is whole: echo's line to its end, answer's request to its blank line.
+static bool server_heard(enum mode mode, const unsigned char *line, size_t len) {
+    if (mode == mode_echo) {
+        return len > 0 && line[len - 1] == '\n';
+    }
+    return len >= 4 && memcmp(&line[len - 4], "\r\n\r\n", 4) == 0;
+}
+
 static void server_run(void *arg) {
     struct server *srv = arg;
     struct error err;
@@ -124,10 +135,10 @@ static void server_run(void *arg) {
             r = mbedtls_ssl_handshake(&ssl);
         } while (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE);
         srv->handshook = r == 0;
-        if (r == 0 && srv->mode == mode_echo) {
-            unsigned char line[256];
+        if (r == 0 && (srv->mode == mode_echo || srv->mode == mode_answer)) {
+            unsigned char line[1024];
             size_t len = 0;
-            while (len < sizeof line && (len == 0 || line[len - 1] != '\n')) {
+            while (len < sizeof line && !server_heard(srv->mode, line, len)) {
                 int n = mbedtls_ssl_read(&ssl, &line[len], sizeof line - len);
                 if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE ||
                     n == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
@@ -138,8 +149,10 @@ static void server_run(void *arg) {
                 }
                 len += (size_t)n;
             }
-            for (size_t at = 0; at < len;) {
-                int w = mbedtls_ssl_write(&ssl, &line[at], len - at);
+            str back = srv->mode == mode_echo ? (str){(const char *)line, len}
+                                              : STR("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+            for (size_t at = 0; at < back.len;) {
+                int w = mbedtls_ssl_write(&ssl, (const unsigned char *)&back.ptr[at], back.len - at);
                 if (w <= 0) {
                     break;
                 }
@@ -159,8 +172,8 @@ static void must(const char *what, int r) {
     }
 }
 
-// A server in mode with the localhost certificate; the system's roots stand in as roots.
-static struct server *server_start(enum mode mode, str roots) {
+// A server in mode showing shown, signing with key_of's key (PEM each); roots stand in as the system's.
+static struct server *server_start_as(enum mode mode, str roots, str shown, str key_of) {
     struct error err;
     if (netclient_crypto_start(&err) != status_ok) {
         fault("%s", err.text);
@@ -170,9 +183,17 @@ static struct server *server_start(enum mode mode, str roots) {
     mbedtls_x509_crt_init(&srv->cert);
     mbedtls_pk_init(&srv->key);
     mbedtls_ssl_config_init(&srv->config);
-    must("mbedtls_x509_crt_parse", mbedtls_x509_crt_parse(&srv->cert, (const unsigned char *)cert_pem, sizeof cert_pem));
-    must("mbedtls_pk_parse_key",
-         mbedtls_pk_parse_key(&srv->key, (const unsigned char *)key_pem, sizeof key_pem, nullptr, 0));
+    // mbedTLS reads PEM with its terminating zero.
+    struct buf z;
+    buf_init(&z, alloc_heap());
+    buf_put(&z, shown);
+    buf_put_byte(&z, '\0');
+    must("mbedtls_x509_crt_parse", mbedtls_x509_crt_parse(&srv->cert, (const unsigned char *)z.ptr, z.len));
+    buf_clear(&z);
+    buf_put(&z, key_of);
+    buf_put_byte(&z, '\0');
+    must("mbedtls_pk_parse_key", mbedtls_pk_parse_key(&srv->key, (const unsigned char *)z.ptr, z.len, nullptr, 0));
+    buf_drop(&z);
     must("mbedtls_ssl_config_defaults", mbedtls_ssl_config_defaults(&srv->config, MBEDTLS_SSL_IS_SERVER,
                                                                     MBEDTLS_SSL_TRANSPORT_STREAM,
                                                                     MBEDTLS_SSL_PRESET_DEFAULT));
@@ -220,6 +241,11 @@ static struct netclient_tls_trust *trust_of(str extra) {
 
 static const str cert = {cert_pem, sizeof cert_pem - 1};
 static const str other = {other_pem, sizeof other_pem - 1};
+
+// A server in mode with the localhost certificate and its key.
+static struct server *server_start(enum mode mode, str roots) {
+    return server_start_as(mode, roots, cert, (str){key_pem, sizeof key_pem - 1});
+}
 
 TEST(a_trusted_server_is_read_and_written_through_tls_to_its_end) {
     struct server *srv = server_start(mode_echo, cert);
@@ -382,4 +408,87 @@ TEST(a_read_waits_no_longer_than_it_is_given) {
     platform_stream_close(&s);
     server_stop(srv);
     netclient_tls_trust_free(trust);
+}
+
+// --- A client's pin, over curl: a wss:// door to a device that makes its own certificate (the Samsung TV's) -----
+
+// A WebSocket opened to srv at an address its certificate doesn't name, by a client that pins pinned or trusts
+// roots: the client in *c, for the caller to free after the WebSocket.
+STATUS static enum status wss_open(const struct server *srv, str pinned, str roots, struct netclient_client **c,
+                                   struct netclient_ws **ws, struct netclient_error *err) {
+    struct netclient_options o = {.no_retry = true, .pinned_pem = pinned, .roots_pem = roots};
+    *c = netclient_client_new(&o);
+    struct buf url;
+    buf_init(&url, alloc_heap());
+    buf_format(&url, "wss://127.0.0.1:%u/api/v2/channels/samsung.remote.control", (unsigned)(srv != nullptr ? srv->port : 1));
+    struct netclient_ws_request req = {.url = buf_str(&url)};
+    *ws = nullptr;
+    enum status st = netclient_ws_open(*c, &req, ws, err);
+    buf_drop(&url);
+    return st;
+}
+
+// Whether err says words, printing what it said when not.
+static bool said(const struct netclient_error *err, str words) {
+    str text = netclient_error_text(err);
+    if (str_find(text, words) >= text.len) {
+        printf("  said: %.*s\n", (int)text.len, text.ptr);
+        return false;
+    }
+    return true;
+}
+
+// Its own certificate, trusted as a root, still has its name held against the host; pinned, it is taken.
+TEST(a_wss_door_takes_a_self_signed_certificate_pinned) {
+    struct server *srv = server_start(mode_answer, STR(""));
+    struct netclient_client *c = nullptr;
+    struct netclient_ws *ws = nullptr;
+    struct netclient_error err;
+    CHECK_EQ(wss_open(srv, STR(""), cert, &c, &ws, &err), status_failed);
+    EXPECT_EQ(err.fault, netclient_fault_tls);
+    EXPECT(said(&err, STR("tls: failed to verify certificate")));
+    netclient_client_free(c);
+    server_stop(srv);
+
+    srv = server_start(mode_answer, STR(""));
+    CHECK_EQ(wss_open(srv, cert, STR(""), &c, &ws, &err), status_ok);
+    // Through TLS to the server's own answer.
+    EXPECT_EQ(netclient_ws_status(ws), 403);
+    netclient_ws_free(ws);
+    netclient_client_free(c);
+    server_stop(srv);
+}
+
+// Another certificate is refused, and so is the pinned one shown by a server without its key: the handshake's
+// signature is checked with the pinned certificate's key.
+TEST(a_pin_takes_no_other_certificate_and_checks_the_handshake) {
+    struct error started;
+    CHECK(netclient_crypto_start(&started) == status_ok);
+    struct buf mine, my_key;
+    buf_init(&mine, alloc_heap());
+    buf_init(&my_key, alloc_heap());
+    CHECK_EQ(netclient_tls_identity_new(STR("tv.example"), &mine, &my_key, &started), status_ok);
+    struct netclient_client *c = nullptr;
+    struct netclient_ws *ws = nullptr;
+    struct netclient_error err;
+
+    struct server *srv = server_start_as(mode_answer, STR(""), buf_str(&mine), buf_str(&my_key));
+    CHECK_EQ(wss_open(srv, cert, STR(""), &c, &ws, &err), status_failed);
+    EXPECT_EQ(err.fault, netclient_fault_tls);
+    EXPECT(said(&err, STR("tls: failed to verify certificate")));
+    netclient_client_free(c);
+    server_stop(srv);
+
+    srv = server_start_as(mode_answer, STR(""), cert, buf_str(&my_key));
+    CHECK_EQ(wss_open(srv, cert, STR(""), &c, &ws, &err), status_failed);
+    EXPECT_EQ(err.fault, netclient_fault_tls);
+    netclient_client_free(c);
+    server_stop(srv);
+
+    // A pin that doesn't read sends nothing.
+    CHECK_EQ(wss_open(nullptr, STR("not a certificate"), STR(""), &c, &ws, &err), status_failed);
+    EXPECT(said(&err, STR("the pinned certificate didn't read")));
+    netclient_client_free(c);
+    buf_drop(&mine);
+    buf_drop(&my_key);
 }

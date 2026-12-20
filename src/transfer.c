@@ -356,8 +356,18 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
         // A Unix socket in place of the URL's host and port (curl copies the path).
         SET(CURLOPT_UNIX_SOCKET_PATH, c->unix_socket.ptr);
     }
-    // The certificates: the client's own, a test's, or what the OS trusts.
-    if (c->has_roots) {
+    // The certificates: the one pinned, the client's own, a test's, or what the OS trusts. The pinned one is
+    // mbedTLS's chain too, which it wants one of before it checks anything.
+    if (c->has_pinned) {
+        if (c->pin == nullptr) {
+            netclient_fault(err, netclient_fault_other, "the pinned certificate didn't read");
+            return status_failed;
+        }
+        struct curl_blob blob = {.data = c->pinned.ptr, .len = c->pinned.len, .flags = CURL_BLOB_COPY};
+        SET(CURLOPT_CAINFO_BLOB, &blob);
+        SET(CURLOPT_SSL_CTX_FUNCTION, netclient_tls_pin_setup);
+        SET(CURLOPT_SSL_CTX_DATA, c->pin);
+    } else if (c->has_roots) {
         struct curl_blob blob = {.data = c->roots.ptr, .len = c->roots.len, .flags = CURL_BLOB_COPY};
         SET(CURLOPT_CAINFO_BLOB, &blob);
     } else if (test_roots_set) {

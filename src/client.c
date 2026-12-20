@@ -82,6 +82,13 @@ struct netclient_client *netclient_client_timed(const struct netclient_options *
         buf_put_byte(&c->roots, '\0');
         c->has_roots = true;
     }
+    if (o->pinned_pem.len > 0) {
+        buf_init(&c->pinned, a);
+        buf_put(&c->pinned, o->pinned_pem);
+        buf_put_byte(&c->pinned, '\0');
+        c->pin = netclient_tls_pin_new(o->pinned_pem);
+        c->has_pinned = true;
+    }
     if (o->unix_socket.len > 0) {
         buf_init(&c->unix_socket, a);
         buf_put(&c->unix_socket, o->unix_socket);
@@ -123,6 +130,10 @@ void netclient_client_free(struct netclient_client *c) {
     platform_mutex_finish(&c->curl_lock);
     if (c->has_roots) {
         buf_drop(&c->roots);
+    }
+    if (c->has_pinned) {
+        buf_drop(&c->pinned);
+        netclient_tls_pin_free(c->pin);
     }
     if (c->has_unix_socket) {
         buf_drop(&c->unix_socket);

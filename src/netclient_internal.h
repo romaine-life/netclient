@@ -120,6 +120,11 @@ struct netclient_client {
     // The certificates trusted in place of the OS's (PEM, with its terminating zero), when given.
     struct buf roots;
     bool has_roots;
+    // The one certificate a server must show (netclient_options' pinned_pem, with its terminating zero), and
+    // it as mbedTLS reads it (nullptr when it didn't read), when given.
+    struct buf pinned;
+    struct netclient_tls_pin *pin;
+    bool has_pinned;
     struct buf unix_socket; // NUL-terminated, when has_unix_socket
     bool has_unix_socket;
     // Windows: unix_socket is a named pipe (tailscaled's LocalAPI, ORD-510), each connection the
@@ -264,6 +269,13 @@ int netclient_tls_prerequest(void *clientp, char *conn_primary_ip, char *conn_lo
                              int conn_local_port);
 // A certificate's refusal in Go's words, from mbedTLS's verify flags (tls_threads.c).
 void netclient_tls_verify_words(struct buf *out, long flags, str host);
+// A client's pinned certificate as mbedTLS reads it (tls_stream.c): nullptr when pem holds no certificate or one
+// that doesn't read. Freed with netclient_tls_pin_free.
+struct netclient_tls_pin *netclient_tls_pin_new(str pem);
+void netclient_tls_pin_free(struct netclient_tls_pin *p);
+// curl's TLS setup callback (CURLOPT_SSL_CTX_FUNCTION) for a client with a pin, userptr the pin: the server's own
+// certificate is taken when it is the pinned one byte for byte, and refused otherwise, whatever the roots say.
+CURLcode netclient_tls_pin_setup(CURL *curl, void *ssl_ctx, void *userptr);
 
 // One attempt of req: its answer's headers in *out, or a fault in err. *sent says whether a
 // connection was made, after which some of the request may have reached the server.
