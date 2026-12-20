@@ -427,6 +427,23 @@ STATUS enum status netclient_response_read_all(struct netclient_response *r, str
     }
 }
 
+STATUS enum status netclient_response_discard(struct netclient_response *r, uint64_t limit, struct netclient_error *err) {
+    char chunk[16384];
+    uint64_t left = limit;
+    while (left > 0) {
+        size_t got = 0;
+        size_t want = left < sizeof chunk ? (size_t)left : sizeof chunk;
+        if (netclient_response_read(r, chunk, want, &got, err) != status_ok) {
+            return status_failed;
+        }
+        if (got == 0) {
+            break;
+        }
+        left = netclient_minus(left, got);
+    }
+    return status_ok;
+}
+
 void netclient_response_free(struct netclient_response *r) {
     if (r == nullptr) {
         return;

@@ -324,6 +324,10 @@ STATUS enum status netclient_response_read(struct netclient_response *r, char *b
 // The rest of the body, appended to out: Go's io.ReadAll.
 STATUS enum status netclient_response_read_all(struct netclient_response *r, struct buf *out,
                                                struct netclient_error *err);
+// Up to limit bytes of the body, read and dropped (Go's io.Copy(io.Discard, io.LimitReader(body, limit))): what
+// a caller that wants the connection kept, and not the answer, reads. A failure to read is said in err.
+// feed-client and alertstate each carried a copy (ix/checks' twice rule).
+STATUS enum status netclient_response_discard(struct netclient_response *r, uint64_t limit, struct netclient_error *err);
 // Bytes of the body delivered so far.
 uint64_t netclient_response_delivered(const struct netclient_response *r);
 // Frees it, closing its connection unless its body was read to its end.

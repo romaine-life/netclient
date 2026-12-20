@@ -52,24 +52,6 @@ static CURLSH *share_new(struct netclient_client *c) {
     return share;
 }
 
-#ifdef _WIN32
-// A named pipe's path (\\.\pipe\...), in any case, as Windows reads it.
-static bool client_is_pipe(str path) {
-    static const char prefix[] = "\\\\.\\pipe\\";
-    size_t len = sizeof prefix - 1;
-    if (path.len <= len) {
-        return false;
-    }
-    for (size_t i = 0; i < len; i++) {
-        char c = path.ptr[i];
-        if ((c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c) != prefix[i]) {
-            return false;
-        }
-    }
-    return true;
-}
-#endif
-
 static uint64_t client_default(uint64_t v, uint64_t otherwise) {
     return v == 0 ? otherwise : v;
 }
@@ -106,7 +88,7 @@ struct netclient_client *netclient_client_timed(const struct netclient_options *
         buf_put_byte(&c->unix_socket, '\0');
         c->has_unix_socket = true;
 #ifdef _WIN32
-        c->local_pipe = client_is_pipe(o->unix_socket);
+        c->local_pipe = platform_local_is_pipe(o->unix_socket);
         if (c->local_pipe) {
             // Any host and port, to 127.0.0.1 at the URL's port: no name looked up.
             c->connect_to = curl_slist_append(nullptr, "::127.0.0.1:");
