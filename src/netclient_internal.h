@@ -3,6 +3,7 @@
 #ifndef NETCLIENT_INTERNAL_H
 #define NETCLIENT_INTERNAL_H
 
+#include <gotext.h>
 #include <platform/thread.h>
 
 #include "netclient.h"
@@ -71,9 +72,6 @@ void netclient_set_gave_up(struct netclient_error *e, str host, uint64_t tried_m
 void netclient_fault_call(struct netclient_error *e, str op, str url);
 // Go's shortError: the detail on one line, at most 160 bytes.
 void netclient_fault_short(struct buf *out, const struct netclient_error *e);
-
-// Go's strconv.Quote, as Go's %q prints a URL, a scheme or a header name.
-void netclient_quote(struct buf *out, str s);
 
 // The OS's words for an error code curl saw (CURLINFO_OS_ERRNO), as Go words them: Windows' own
 // sentence, or on Unix strerror lowercased. Whether it is a timeout. os.c, on ix/platform's calls.

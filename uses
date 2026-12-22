@@ -14,6 +14,7 @@ ix/decl
 # A pause with no cancel to end it, and the stop a cancel gives a wait beside it, are ix/retry's (src/time.c,
 # src/cancel.c).
 ix/retry
+ix/gotext
 curl
 mbedtls
 nghttp2

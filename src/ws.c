@@ -65,7 +65,7 @@ STATUS static enum status ws_url(struct allocator *a, str url, CURLU **out, stru
     if (parsed != CURLUE_OK) {
         struct buf quoted;
         buf_init(&quoted, a);
-        netclient_quote(&quoted, url);
+        gotext_quote(url, &quoted);
         netclient_fault(err, netclient_fault_other, "parse %.*s: %s", NETCLIENT_S(buf_str(&quoted)), curl_url_strerror(parsed));
         buf_drop(&quoted);
         curl_url_cleanup(u);
@@ -77,7 +77,7 @@ STATUS static enum status ws_url(struct allocator *a, str url, CURLU **out, stru
     if (!str_eq(buf_str(&scheme), STR("ws")) && !str_eq(buf_str(&scheme), STR("wss"))) {
         struct buf quoted;
         buf_init(&quoted, a);
-        netclient_quote(&quoted, buf_str(&scheme));
+        gotext_quote(buf_str(&scheme), &quoted);
         netclient_fault(err, netclient_fault_other, "unsupported protocol scheme %.*s", NETCLIENT_S(buf_str(&quoted)));
         buf_drop(&quoted);
         buf_drop(&scheme);

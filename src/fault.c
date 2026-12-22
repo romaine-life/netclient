@@ -137,7 +137,7 @@ void netclient_fault_call(struct netclient_error *e, str op, str url) {
     snprintf(detail, sizeof detail, "%s", &e->text.text[e->detail_at]);
     struct buf quoted;
     buf_init(&quoted, alloc_heap());
-    netclient_quote(&quoted, url);
+    gotext_quote(url, &quoted);
     error_set(&e->text, "%.*s %.*s: ", NETCLIENT_S(op), NETCLIENT_S(buf_str(&quoted)));
     buf_drop(&quoted);
     size_t at = strlen(e->text.text);
@@ -174,83 +174,6 @@ void netclient_fault_short(struct buf *out, const struct netclient_error *e) {
         out->len = end;
         buf_put(out, STR("..."));
     }
-}
-
-// The length of the UTF-8 character at s[i], and its code point; 0 for a byte that starts none.
-static size_t utf8_at(str s, size_t i, uint32_t *cp) {
-    unsigned char b = (unsigned char)s.ptr[i];
-    size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 0;
-    if (n == 0 || n > s.len - i) {
-        return 0;
-    }
-    uint32_t v = n == 1 ? b : n == 2 ? b & 0x1Fu : n == 3 ? b & 0x0Fu : b & 0x07u;
-    for (size_t k = 1; k < n; k++) {
-        unsigned char c = (unsigned char)s.ptr[i + k];
-        if ((c & 0xC0) != 0x80) {
-            return 0;
-        }
-        v = (v << 6) | (c & 0x3Fu);
-    }
-    static const uint32_t least[] = {0, 0, 0x80, 0x800, 0x10000};
-    if (v < least[n] || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) {
-        return 0;
-    }
-    *cp = v;
-    return n;
-}
-
-void netclient_quote(struct buf *out, str s) {
-    buf_put_byte(out, '"');
-    for (size_t i = 0; i < s.len;) {
-        uint32_t cp = 0;
-        size_t n = utf8_at(s, i, &cp);
-        if (n == 0) {
-            buf_format(out, "\\x%02x", (unsigned)(unsigned char)s.ptr[i]);
-            i++;
-            continue;
-        }
-        switch (cp) {
-        case '"':
-            buf_put(out, STR("\\\""));
-            break;
-        case '\\':
-            buf_put(out, STR("\\\\"));
-            break;
-        case '\a':
-            buf_put(out, STR("\\a"));
-            break;
-        case '\b':
-            buf_put(out, STR("\\b"));
-            break;
-        case '\f':
-            buf_put(out, STR("\\f"));
-            break;
-        case '\n':
-            buf_put(out, STR("\\n"));
-            break;
-        case '\r':
-            buf_put(out, STR("\\r"));
-            break;
-        case '\t':
-            buf_put(out, STR("\\t"));
-            break;
-        case '\v':
-            buf_put(out, STR("\\v"));
-            break;
-        default:
-            // Control characters as Go escapes them; everything else printable as it is.
-            if (cp < 0x20 || cp == 0x7F) {
-                buf_format(out, "\\x%02x", (unsigned)cp);
-            } else if (cp >= 0x80 && cp < 0xA0) {
-                buf_format(out, "\\u%04x", (unsigned)cp);
-            } else {
-                buf_put(out, str_slice(s, i, n));
-            }
-            break;
-        }
-        i += n;
-    }
-    buf_put_byte(out, '"');
 }
 
 // --- Sizes ---

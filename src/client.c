@@ -451,7 +451,7 @@ static bool invalid_header(const struct netclient_request *req, struct netclient
         buf_init(&key, alloc_heap());
         buf_init(&quoted, alloc_heap());
         canonical_key(&key, name);
-        netclient_quote(&quoted, buf_str(&key));
+        gotext_quote(buf_str(&key), &quoted);
         netclient_fault(err, netclient_fault_other, "net/http: invalid header field %s %.*s", bad_name ? "name" : "value for",
                         NETCLIENT_S(buf_str(&quoted)));
         buf_drop(&key);
@@ -569,7 +569,7 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
     if (parsed != CURLUE_OK) {
         struct buf quoted;
         buf_init(&quoted, a);
-        netclient_quote(&quoted, req->url);
+        gotext_quote(req->url, &quoted);
         netclient_fault(err, netclient_fault_other, "parse %.*s: %s", NETCLIENT_S(buf_str(&quoted)), curl_url_strerror(parsed));
         buf_drop(&quoted);
         goto fail;
@@ -593,7 +593,7 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
         if (!str_eq(buf_str(&scratch), STR("http")) && !str_eq(buf_str(&scratch), STR("https"))) {
             struct buf quoted;
             buf_init(&quoted, a);
-            netclient_quote(&quoted, buf_str(&scratch));
+            gotext_quote(buf_str(&scratch), &quoted);
             netclient_fault(err, netclient_fault_other, "unsupported protocol scheme %.*s", NETCLIENT_S(buf_str(&quoted)));
             buf_drop(&quoted);
             buf_drop(&method);
@@ -652,7 +652,7 @@ STATUS enum status netclient_send(struct netclient_client *c, const struct netcl
         if (joined != CURLUE_OK) {
             struct buf quoted;
             buf_init(&quoted, a);
-            netclient_quote(&quoted, buf_str(&where));
+            gotext_quote(buf_str(&where), &quoted);
             netclient_fault(err, netclient_fault_other, "failed to parse Location header %.*s: %s", NETCLIENT_S(buf_str(&quoted)),
                             curl_url_strerror(joined));
             buf_drop(&quoted);
