@@ -4,6 +4,7 @@
 // for, and resumed with a Range request when it breaks, if the server answers with ranges.
 #include "netclient_internal.h"
 
+#include <base/codec.h>
 #include <stdio.h>
 #include <string.h>
 #include "zlib_world.h"
@@ -41,22 +42,6 @@ static str header_or_empty(const struct netclient_heads *h, str name) {
     return netclient_heads_get(h, name, &v) ? v : (str){"", 0};
 }
 
-// Go's strconv.ParseUint of a whole header value.
-static bool parse_u64(str s, uint64_t *out) {
-    if (s.len == 0) {
-        return false;
-    }
-    uint64_t v = 0;
-    for (size_t i = 0; i < s.len; i++) {
-        if (s.ptr[i] < '0' || s.ptr[i] > '9' || v > (UINT64_MAX - (uint64_t)(s.ptr[i] - '0')) / 10) {
-            return false;
-        }
-        v = v * 10 + (uint64_t)(s.ptr[i] - '0');
-    }
-    *out = v;
-    return true;
-}
-
 bool netclient_content_range_starts_at(str content_range, uint64_t offset) {
     if (!str_starts_with(content_range, STR("bytes "))) {
         return false;
@@ -64,7 +49,7 @@ bool netclient_content_range_starts_at(str content_range, uint64_t offset) {
     str rest = str_slice(content_range, 6, SIZE_MAX);
     size_t dash = str_find(rest, STR("-"));
     uint64_t start;
-    return parse_u64(str_slice(rest, 0, dash), &start) && start == offset;
+    return decimal_parse_u64(str_slice(rest, 0, dash), UINT64_MAX, &start) && start == offset;
 }
 
 const char *netclient_gzip_words(const char *zlib_msg) {
@@ -131,7 +116,7 @@ struct netclient_response *netclient_respond(struct netclient_call *call, struct
         r->has_length = true;
         r->length = 0;
     } else if (!r->gzip) {
-        r->has_length = parse_u64(header_or_empty(&t->heads, STR("Content-Length")), &r->length);
+        r->has_length = decimal_parse_u64(header_or_empty(&t->heads, STR("Content-Length")), UINT64_MAX, &r->length);
     }
     r->uncompressed = r->gzip;
     (void)netclient_url_part(&r->url, call->req.url, CURLUPART_URL);
