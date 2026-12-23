@@ -18,6 +18,7 @@
 #undef MBEDTLS_THREADING_C
 #undef MBEDTLS_THREADING_ALT
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -59,6 +60,7 @@ enum mode : uint8_t {
     mode_echo,   // the handshake, then one line back as it came, then close_notify
     mode_quiet,  // nothing at all: no handshake
     mode_hushed, // the handshake, then nothing
+    mode_reset,  // the handshake and the client's first byte, two records in one, then closed over what else it sent
     mode_answer, // the handshake, then an HTTP request read to its blank line and answered 403, then close_notify
 };
 
@@ -72,11 +74,18 @@ struct server {
     mbedtls_pk_context key;
     struct platform_stream stream;
     bool handshook;
+    struct buf held; // reset's: what it sends in one, while it is gathered
+    bool holds;
+    atomic_bool sent, close;
 };
 
 // The server's socket under mbedTLS: every wait at most ten seconds, so a test that fails never hangs.
 static int server_send(void *ctx, const unsigned char *data, size_t len) {
     struct server *srv = ctx;
+    if (srv->holds) {
+        buf_put(&srv->held, (str){(const char *)data, len});
+        return (int)len;
+    }
     size_t sent = 0;
     enum platform_stream_failure why;
     struct error err;
@@ -114,6 +123,32 @@ static bool server_heard(enum mode mode, const unsigned char *line, size_t len) 
         return len > 0 && line[len - 1] == '\n';
     }
     return len >= 4 && memcmp(&line[len - 4], "\r\n\r\n", 4) == 0;
+}
+
+static bool set_within(const atomic_bool *flag) {
+    for (int i = 0; i < 2000 && !atomic_load(flag); i++) {
+        platform_retry_pause_ms(5);
+    }
+    return atomic_load(flag);
+}
+
+// Says two things in one piece and closes with the client's bytes unread, so that the connection is reset.
+static void server_reset(struct server *srv, mbedtls_ssl_context *ssl) {
+    unsigned char first[1];
+    int n = 0;
+    do {
+        n = mbedtls_ssl_read(ssl, first, sizeof first);
+    } while (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE);
+    buf_init(&srv->held, alloc_heap());
+    srv->holds = true;
+    (void)mbedtls_ssl_write(ssl, (const unsigned char *)"one", 3);
+    (void)mbedtls_ssl_write(ssl, (const unsigned char *)"two", 3);
+    srv->holds = false;
+    str both = buf_str(&srv->held);
+    (void)server_send(srv, (const unsigned char *)both.ptr, both.len);
+    buf_drop(&srv->held);
+    atomic_store(&srv->sent, true);
+    (void)set_within(&srv->close);
 }
 
 static void server_run(void *arg) {
@@ -161,7 +196,11 @@ static void server_run(void *arg) {
             }
             (void)mbedtls_ssl_close_notify(&ssl);
         }
-        server_wait_end(srv);
+        if (r == 0 && srv->mode == mode_reset) {
+            server_reset(srv, &ssl);
+        } else {
+            server_wait_end(srv);
+        }
     }
     mbedtls_ssl_free(&ssl);
     platform_stream_close(&srv->stream);
@@ -212,7 +251,9 @@ static struct server *server_start_as(enum mode mode, str roots, str shown, str 
 
 static void server_stop(struct server *srv) {
     platform_tcp_listener_stop(&srv->listener);
-    platform_thread_join(srv->thread);
+    if (srv->thread != nullptr) {
+        platform_thread_join(srv->thread);
+    }
     platform_tcp_listener_close(&srv->listener);
     mbedtls_ssl_config_free(&srv->config);
     mbedtls_pk_free(&srv->key);
@@ -274,6 +315,34 @@ TEST(a_trusted_server_is_read_and_written_through_tls_to_its_end) {
     platform_stream_close(&s);
     server_stop(srv);
     netclient_tls_trust_free(trust);
+}
+
+// The other end says its last and closes over what was still on its way to it: what it said is read all the same.
+TEST(what_came_before_a_reset_is_read) {
+    struct server *srv = server_start(mode_reset, cert);
+    struct netclient_tls_trust *trust = trust_of(STR(""));
+    struct platform_stream s = dial(srv);
+    struct netclient_tls *tls = nullptr;
+    enum netclient_tls_failure why = netclient_tls_io;
+    struct error err = {0};
+    CHECK_EQ(netclient_tls_open(s, STR("localhost"), trust, 10'000, &tls, &why, &err), status_ok);
+    CHECK_EQ(netclient_tls_write(tls, STR("a"), 10'000, &why, &err), status_ok);
+    CHECK(set_within(&srv->sent));
+    CHECK_EQ(netclient_tls_write(tls, STR("never read there"), 10'000, &why, &err), status_ok);
+    char chunk[64];
+    size_t n = 0;
+    CHECK_EQ(netclient_tls_read(tls, chunk, sizeof chunk, 10'000, &n, &why, &err), status_ok);
+    EXPECT_STR_EQ(((str){chunk, n}), STR("one"));
+    atomic_store(&srv->close, true);
+    platform_thread_join(srv->thread);
+    srv->thread = nullptr;
+    CHECK_EQ(netclient_tls_read(tls, chunk, sizeof chunk, 10'000, &n, &why, &err), status_ok);
+    EXPECT_STR_EQ(((str){chunk, n}), STR("two"));
+    CHECK_EQ(netclient_tls_read(tls, chunk, sizeof chunk, 10'000, &n, &why, &err), status_failed);
+    netclient_tls_free(tls);
+    netclient_tls_trust_free(trust);
+    platform_stream_close(&s);
+    server_stop(srv);
 }
 
 TEST(a_certificate_for_another_name_is_refused) {
