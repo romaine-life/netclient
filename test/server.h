@@ -1,7 +1,7 @@
 // house: os
 // The tests' scripted server (the Rust tests.rs's Server): it reads each request on a connection
 // and runs the test's handler with the hit's number, which answers, holds, or drops the connection.
-// It listens on 127.0.0.1 (or a Unix socket) and reads and writes with the OS's sockets, so this file is an OS file.
+// It listens on 127.0.0.1 and reads and writes with the OS's sockets, so this file is an OS file.
 // Every server is stopped by its test, which joins its threads and frees what it held, so the test
 // build's leak list stays empty. A handler that waits does so on a gate the test opens.
 #ifndef NETCLIENT_TEST_SERVER_H
@@ -15,8 +15,6 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-// After winsock2.h, which it needs.
-#include <afunix.h>
 typedef SOCKET server_socket;
 typedef int server_count; // what send and recv return
 #define SERVER_NO_SOCKET INVALID_SOCKET
@@ -27,7 +25,6 @@ typedef int server_count; // what send and recv return
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
 typedef int server_socket;
 typedef ssize_t server_count; // what send and recv return
@@ -50,14 +47,6 @@ static void gate_init(struct gate *g) {
     platform_cond_init(&g->cond);
     g->tokens = 0;
     g->open = false;
-}
-
-// Lets one take through.
-static void gate_give(struct gate *g) {
-    platform_mutex_lock(&g->lock);
-    g->tokens++;
-    platform_cond_broadcast(&g->cond);
-    platform_mutex_unlock(&g->lock);
 }
 
 // Lets every take through, now and later: the Rust's drop(release).
@@ -95,16 +84,6 @@ struct seen {
     struct netclient_prepared headers; // its name and value lists only
 };
 
-static str seen_header(const struct seen *s, const char *name) {
-    for (size_t i = 0; i < s->headers.header_count; i++) {
-        struct netclient_header h = netclient_prepared_at(&s->headers, i);
-        if (netclient_same_name(h.name, str_from(name))) {
-            return h.value;
-        }
-    }
-    return STR("");
-}
-
 struct conn;
 typedef void server_handler(void *ctx, size_t hit, const struct seen *req, struct conn *c);
 
@@ -133,37 +112,6 @@ struct conn {
     size_t in_at, in_len;
     bool dropped;
 };
-
-static void server_send(struct conn *c, str bytes) {
-    size_t at = 0;
-    while (at < bytes.len) {
-        server_count n = send(c->s, bytes.ptr + at, (int)(bytes.len - at), 0);
-        if (n <= 0) {
-            return;
-        }
-        at += (size_t)n;
-    }
-}
-
-// The Rust tests' answer: the status, a Content-Length, the headers given, and the body.
-static void server_answer(struct conn *c, const char *status, const struct netclient_header *headers, size_t count, str body) {
-    struct buf out;
-    buf_init(&out, alloc_heap());
-    buf_format(&out, "HTTP/1.1 %s\r\nContent-Length: %zu\r\n", status, body.len);
-    for (size_t i = 0; i < count; i++) {
-        buf_format(&out, "%.*s: %.*s\r\n", NETCLIENT_S(headers[i].name), NETCLIENT_S(headers[i].value));
-    }
-    buf_put(&out, STR("\r\n"));
-    buf_put(&out, body);
-    server_send(c, buf_str(&out));
-    buf_drop(&out);
-}
-
-// Shuts the connection: the client reads its end.
-static void server_drop(struct conn *c) {
-    shutdown(c->s, SERVER_SHUT_BOTH);
-    c->dropped = true;
-}
 
 // Whether the server is stopping.
 static bool server_stopping(struct server *srv) {
@@ -361,51 +309,6 @@ static struct server *server_start(server_handler *handler, void *ctx) {
     return srv;
 }
 
-// A server on the Unix socket at path (which must not exist; the test removes it after), as
-// Docker's API listens: its URL names localhost, which only the Host header carries.
-static struct server *server_start_unix(server_handler *handler, void *ctx, const char *path) {
-    server_sockets_start();
-    server_socket listener = socket(AF_UNIX, SOCK_STREAM, 0);
-    struct sockaddr_un at = {.sun_family = AF_UNIX};
-    if (strlen(path) >= sizeof at.sun_path) {
-        fault("test server: socket path too long: %s", path);
-    }
-    memcpy(at.sun_path, path, strlen(path));
-    if (listener == SERVER_NO_SOCKET || bind(listener, (struct sockaddr *)&at, (socklen_t)sizeof at) != 0 ||
-        listen(listener, 64) != 0) {
-        fault("test server: can't listen on %s", path);
-    }
-    struct server *srv = server_listening(handler, ctx, listener);
-    snprintf(srv->addr, sizeof srv->addr, "localhost");
-    snprintf(srv->url, sizeof srv->url, "http://localhost/");
-    return srv;
-}
-
-static size_t server_hits(struct server *srv) {
-    platform_mutex_lock(&srv->lock);
-    size_t n = srv->hits;
-    platform_mutex_unlock(&srv->lock);
-    return n;
-}
-
-static size_t server_conns(struct server *srv) {
-    platform_mutex_lock(&srv->lock);
-    size_t n = srv->conns;
-    platform_mutex_unlock(&srv->lock);
-    return n;
-}
-
-// The requests seen, its n-th.
-static struct seen server_seen(struct server *srv, size_t n) {
-    platform_mutex_lock(&srv->lock);
-    if (n >= srv->seen_count) {
-        fault("test server: no request %zu (%zu seen)", n, srv->seen_count);
-    }
-    struct seen s = srv->seen[n];
-    platform_mutex_unlock(&srv->lock);
-    return s;
-}
-
 // Stops it: no more connections, every connection shut, every thread joined, everything freed.
 // Handlers waiting on a gate must have been let go first.
 static void server_stop(struct server *srv) {
@@ -436,29 +339,6 @@ static void server_stop(struct server *srv) {
 #ifdef _WIN32
     WSACleanup();
 #endif
-}
-
-// A port nothing listens on: bound, then closed.
-static uint16_t server_closed_port(void) {
-#ifdef _WIN32
-    WSADATA wsa;
-    (void)WSAStartup(MAKEWORD(2, 2), &wsa);
-#endif
-    server_socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == SERVER_NO_SOCKET) {
-        fault("test: can't open a socket");
-    }
-    struct sockaddr_in at = {.sin_family = AF_INET, .sin_port = 0};
-    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t size = sizeof at;
-    if (bind(s, (struct sockaddr *)&at, sizeof at) != 0 || getsockname(s, (struct sockaddr *)&at, &size) != 0) {
-        fault("test: can't bind 127.0.0.1");
-    }
-    server_close(s);
-#ifdef _WIN32
-    WSACleanup();
-#endif
-    return ntohs(at.sin_port);
 }
 
 #endif
