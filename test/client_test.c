@@ -1,30 +1,22 @@
 // A cancel ends a wait for a server's answer, on a small scripted server.
-#include "helpers.h"
+#include "../src/netclient_internal.h"
 #include "server.h"
 
 #include <platform/core.h>
-#include <zlib.h>
 
 #include <string.h>
 
-// A handler's state: a gate it waits on, and what a test hands it.
+#include <test_harness.h>
+
+// A handler's state: a gate it waits on.
 struct script {
     struct gate gate;
-    const char *to;
-    str data;
 };
 
 static void script_init(struct script *s) {
     *s = (struct script){0};
     gate_init(&s->gate);
 }
-
-// --- One client on many threads at once, its connections passing between them (ORD-224): curl
-// 8.23 counts a pooled connection's peer without a lock, so a transfer's cleanup on one thread and
-// the connection's reuse on another raced (TSan, forgejo-api#20) until the client took them in turn.
-
-// The client's lock covers curl's work, not the waits: calls on one client still wait for their
-// answers at the same time, so a server that answers none of eight until it has them all answers all.
 
 // --- Cancels: a cancel from another thread ends a call where it is, in Go's words.
 
