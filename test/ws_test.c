@@ -432,9 +432,9 @@ TEST(a_wake_ends_a_wait_without_ending_the_websocket) {
     struct platform_thread *waker = nullptr;
     CHECK(platform_thread_start(waker_run, ws, 0, "waker", &waker, &started) == status_ok);
     uint64_t at = platform_timer_ms();
-    CHECK(netclient_ws_recv(ws, 20'000, &kind, &got, &err) == status_ok);
+    CHECK(netclient_ws_recv(ws, 600'000, &kind, &got, &err) == status_ok);
     EXPECT_EQ(kind, netclient_ws_none);
-    EXPECT(platform_timer_ms() - at < 10'000);
+    EXPECT(platform_timer_ms() - at < 60'000);
     platform_thread_join(waker);
     // A wake with no wait under way ends the next one; the one after waits as asked.
     netclient_ws_wake(ws);

@@ -698,14 +698,29 @@ TEST(one_client_serves_many_threads) {
 }
 
 // The client's lock covers curl's work, not the waits: calls on one client still wait for their
-// answers at the same time, so eight answers each 300 ms away come in well under eight times that.
+// answers at the same time, so a server that answers none of eight until it has them all answers all.
 
-static void slow_ok(void *ctx, size_t hit, const struct seen *req, struct conn *c) {
-    (void)ctx;
+enum : size_t { GETS_AT_ONCE = 8 };
+
+struct all_in {
+    struct platform_mutex lock;
+    struct platform_cond comes;
+    size_t in;
+};
+
+static void ok_once_all_are_in(void *ctx, size_t hit, const struct seen *req, struct conn *c) {
     (void)hit;
     (void)req;
-    netclient_pause_ms(300);
-    server_answer(c, "200 OK", nullptr, 0, STR("ok"));
+    struct all_in *a = ctx;
+    platform_mutex_lock(&a->lock);
+    a->in++;
+    platform_cond_broadcast(&a->comes);
+    for (bool in_time = true; a->in < GETS_AT_ONCE && in_time;) {
+        in_time = platform_cond_wait_ms(&a->comes, &a->lock, 60'000);
+    }
+    bool all = a->in >= GETS_AT_ONCE;
+    platform_mutex_unlock(&a->lock);
+    server_answer(c, "200 OK", nullptr, 0, all ? STR("ok") : STR("alone"));
 }
 
 static void one_get(void *arg) {
@@ -726,12 +741,14 @@ static void one_get(void *arg) {
 }
 
 TEST(calls_on_one_client_wait_at_the_same_time) {
-    struct server *srv = server_start(slow_ok, nullptr);
+    struct all_in all = {0};
+    platform_mutex_init(&all.lock);
+    platform_cond_init(&all.comes);
+    struct server *srv = server_start(ok_once_all_are_in, &all);
     struct netclient_client *c = netclient_client_new(&(struct netclient_options){.no_retry = true});
-    enum : size_t { threads = 8 };
+    enum : size_t { threads = GETS_AT_ONCE };
     struct many_gets gets[threads];
     struct platform_thread *t[threads];
-    uint64_t start = netclient_now_ms();
     for (size_t i = 0; i < threads; i++) {
         gets[i] = (struct many_gets){.c = c, .url = srv->url};
         struct error terr;
@@ -741,10 +758,9 @@ TEST(calls_on_one_client_wait_at_the_same_time) {
         platform_thread_join(t[i]);
         EXPECT_EQ(gets[i].failed, 0U);
     }
-    uint64_t took = netclient_now_ms() - start;
-    // One after another would be 2,400 ms.
-    EXPECT_LT(took, 1200U);
     server_stop(srv);
+    platform_cond_finish(&all.comes);
+    platform_mutex_finish(&all.lock);
     netclient_client_free(c);
 }
 
