@@ -165,7 +165,9 @@ server's own, accepted whatever their name (pinned: Proton Mail Bridge and the l
 own). The handshake, each read and each write wait no longer than the caller says; a failure says
 why (`enum netclient_tls_failure`: timed out, dropped, the socket, the certificate in Go's words,
 or TLS otherwise). A read sees the end at the server's close_notify or the connection's close
-without one, as some servers close; nothing sends a close_notify, as the Rust's dropped stream
+without one, as some servers close, and what had come before a reset is read first: the stream takes
+in what the socket has, not a record's length and then the rest. So nobody waits on the socket
+beside it. Nothing sends a close_notify, as the Rust's dropped stream
 didn't. `test/tls_test.c` checks it against a local mbedTLS server.
 
 **The server's end** (`netclient_tls_accept`, `src/tls_server.c`), for ix/serve where only one client

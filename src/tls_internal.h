@@ -12,6 +12,9 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 
+// A record's most, and more.
+enum : size_t { NETCLIENT_TLS_AHEAD = (size_t)17 * 1024 };
+
 struct netclient_tls {
     mbedtls_ssl_context ssl;
     const struct netclient_tls_trust *trust;   // the client's end, or nullptr
@@ -27,6 +30,12 @@ struct netclient_tls {
     uint32_t above;
     bool broken;  // a record was part sent, or TLS failed: nothing more may be written
     bool open;    // the handshake is done
+    // What the socket gave past what mbedTLS asked for, ahead[ahead_at] to ahead[ahead_end]; the client's end alone, as who
+    // serves waits on the socket for what comes next. A record is asked for in two parts, its length first: when the
+    // other end closes on what was still being sent to it, Windows drops what it has taken in and not given yet, and with
+    // it the last thing that end said.
+    size_t ahead_at, ahead_end;
+    unsigned char ahead[NETCLIENT_TLS_AHEAD];
 };
 
 // Sets s up on stream (its ssl initialized, the socket under it), with nothing sent yet.

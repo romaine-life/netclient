@@ -393,6 +393,13 @@ static int tls_send(void *ctx, const unsigned char *data, size_t len) {
 // read or handshake may be asked again (a server waits for a quiet client a little at a time).
 static int tls_recv(void *ctx, unsigned char *data, size_t len) {
     struct netclient_tls *s = ctx;
+    if (s->ahead_at < s->ahead_end) {
+        size_t n = s->ahead_end - s->ahead_at;
+        n = n < len ? n : len;
+        memcpy(data, &s->ahead[s->ahead_at], n);
+        s->ahead_at += n;
+        return (int)n;
+    }
     uint64_t left = tls_left(s);
     if (left == 0) {
         struct error e;
@@ -403,12 +410,22 @@ static int tls_recv(void *ctx, unsigned char *data, size_t len) {
     size_t got = 0;
     enum platform_stream_failure why = platform_stream_other;
     struct error e;
-    if (platform_stream_read_within(s->stream, data, len, left == UINT64_MAX ? 0 : left, &got, &why, &e) !=
-        status_ok) {
+    const bool ahead = s->trust != nullptr;
+    if (platform_stream_read_within(s->stream, ahead ? s->ahead : data, ahead ? sizeof s->ahead : len,
+                                    left == UINT64_MAX ? 0 : left, &got, &why, &e) != status_ok) {
         tls_io_failed(s, why, &e);
         return why == platform_stream_timed_out ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
     }
-    return got == 0 ? MBEDTLS_ERR_SSL_CONN_EOF : (int)got;
+    if (got == 0) {
+        return MBEDTLS_ERR_SSL_CONN_EOF;
+    }
+    if (!ahead) {
+        return (int)got;
+    }
+    s->ahead_at = got < len ? got : len;
+    s->ahead_end = got;
+    memcpy(data, s->ahead, s->ahead_at);
+    return (int)s->ahead_at;
 }
 
 void netclient_tls_attach(struct netclient_tls *s, struct platform_stream stream) {
