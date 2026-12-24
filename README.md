@@ -12,7 +12,8 @@ that has stopped.
 
 - No total-duration cap. Connecting (dial and TLS) is bounded by `Dial`, the wait for
   response headers by `Headers`, and a body by `Idle`: a body fails only once `Idle`
-  passes with no bytes arriving.
+  passes with no bytes arriving. The wait for the headers begins anew as long as the
+  request's own body moves, so a big upload on a slow line isn't cut.
 - Transient failures (failing to connect, timeouts, resets, a stalled body, 502/503/504)
   are retried with a doubling, jittered pause up to `MaxPause`, until `GiveUp` passes
   with no progress; the error then names the host and how long it tried.
