@@ -42,7 +42,7 @@ struct gate {
     bool open;
 };
 
-static void gate_init(struct gate *g) {
+[[maybe_unused]] static void gate_init(struct gate *g) {
     platform_mutex_init(&g->lock);
     platform_cond_init(&g->cond);
     g->tokens = 0;
@@ -50,7 +50,7 @@ static void gate_init(struct gate *g) {
 }
 
 // Lets every take through, now and later: the Rust's drop(release).
-static void gate_open(struct gate *g) {
+[[maybe_unused]] static void gate_open(struct gate *g) {
     platform_mutex_lock(&g->lock);
     g->open = true;
     platform_cond_broadcast(&g->cond);
@@ -58,7 +58,7 @@ static void gate_open(struct gate *g) {
 }
 
 // Waits for a token or the gate's opening; false when it opened with none given.
-static bool gate_take(struct gate *g) {
+[[maybe_unused]] static bool gate_take(struct gate *g) {
     platform_mutex_lock(&g->lock);
     while (g->tokens == 0 && !g->open) {
         platform_cond_wait(&g->cond, &g->lock);
@@ -71,7 +71,7 @@ static bool gate_take(struct gate *g) {
     return token;
 }
 
-static void gate_finish(struct gate *g) {
+[[maybe_unused]] static void gate_finish(struct gate *g) {
     platform_cond_finish(&g->cond);
     platform_mutex_finish(&g->lock);
 }
