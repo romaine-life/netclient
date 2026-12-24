@@ -18,6 +18,7 @@ struct netclient_ws {
     // A message part-way: its kind once its first frame came, and its payload so far.
     enum netclient_ws_kind partial_kind;
     struct buf partial;
+    struct buf ping; // a ping's payload, until it is whole
     size_t max_message; // 0: no limit
     // netclient_ws_wake was called: the next wait in netclient_ws_recv ends at once.
     atomic_bool woken;
@@ -47,6 +48,7 @@ void netclient_ws_free(struct netclient_ws *ws) {
     netclient_call_free(ws->call);
     buf_drop(&ws->status_line);
     buf_drop(&ws->partial);
+    buf_drop(&ws->ping);
     ALLOC_DROP(ws->a, ws, 1);
 }
 
@@ -143,6 +145,7 @@ STATUS enum status netclient_ws_open(struct netclient_client *c, const struct ne
     ws->call = netclient_call_new(c, &prepared, netclient_replay_never, 0, req->cancel);
     buf_init(&ws->status_line, a);
     buf_init(&ws->partial, a);
+    buf_init(&ws->ping, a);
     for (;;) {
         bool sent = false;
         struct netclient_error failure;
@@ -348,6 +351,18 @@ STATUS enum status netclient_ws_recv(struct netclient_ws *ws, uint64_t ms, enum 
         platform_mutex_lock(curl_lock);
         CURLcode r = curl_ws_recv(ws->t->easy, chunk, sizeof chunk, &n, &meta);
         platform_mutex_unlock(curl_lock);
+        if (r == CURLE_OK && meta != nullptr && ws_has(meta->flags, CURLWS_PING)) {
+            // It may come between a message's frames, so it is kept apart from the message.
+            buf_put(&ws->ping, (str){chunk, n});
+            if (meta->bytesleft == 0) {
+                const enum status answered = netclient_ws_send(ws, netclient_ws_pong, buf_str(&ws->ping), err);
+                buf_clear(&ws->ping);
+                if (answered != status_ok) {
+                    return status_failed;
+                }
+            }
+            continue;
+        }
         if (r == CURLE_OK && meta != nullptr) {
             if (ws->partial_kind == netclient_ws_none) {
                 ws->partial_kind = ws_kind(meta->flags);

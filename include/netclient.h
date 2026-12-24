@@ -381,7 +381,7 @@ enum netclient_ws_kind : uint8_t {
     netclient_ws_text,   //
     netclient_ws_binary, //
     netclient_ws_close,  // the server's close, its payload the code and reason
-    netclient_ws_ping,   // curl has answered it already
+    netclient_ws_ping,   // to send: one that comes is answered by netclient_ws_recv, and not given
     netclient_ws_pong,   //
     netclient_ws_end,    // the connection ended without a close
 };

@@ -322,6 +322,7 @@ STATUS static enum status transfer_setup(struct netclient_transfer *t, const str
     // A WebSocket's upgrade is HTTP/1.1, and its connection stays the WebSocket's (ws.c).
     if (req->ws) {
         SET(CURLOPT_CONNECT_ONLY, 2L);
+        SET(CURLOPT_WS_OPTIONS, (long)CURLWS_NOAUTOPONG); // netclient_ws_recv answers: curl's own waits for the next send
         SET(CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
     } else {
         SET(CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
