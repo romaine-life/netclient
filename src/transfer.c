@@ -544,6 +544,7 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
     }
     t->watched = true;
     uint64_t header_deadline = 0;
+    curl_off_t uploaded = 0; // of the body, when header_deadline was last set
     for (;;) {
         if (call->cancel != nullptr) {
             enum netclient_ended why = netclient_cancel_ended(call->cancel);
@@ -567,8 +568,13 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
             return status_failed;
         }
         uint64_t now = netclient_now_ms();
-        if (t->sent && header_deadline == 0) {
+        // The wait for the headers begins once the request is out: a big body on a slow line takes longer than that
+        // wait alone, and one that still moves isn't given up, or it would begin anew each time and never arrive.
+        curl_off_t up = 0;
+        (void)curl_easy_getinfo(t->easy, CURLINFO_SIZE_UPLOAD_T, &up);
+        if (t->sent && (header_deadline == 0 || up != uploaded)) {
             header_deadline = now + c->headers_ms;
+            uploaded = up;
         }
         if (header_deadline != 0 && now >= header_deadline) {
             *sent = true;

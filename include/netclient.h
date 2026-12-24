@@ -203,7 +203,7 @@ typedef void netclient_log_fn(void *ctx, str line);
 // A client's bounds; a zero takes its default.
 struct netclient_options {
     uint64_t dial_ms;        // connecting, TLS included
-    uint64_t headers_ms;     // waiting for the response's headers once sent
+    uint64_t headers_ms;     // waiting for the response's headers, from the request's last byte that moved
     uint64_t idle_ms;        // a body with no bytes arriving
     uint64_t give_up_ms;     // retrying without progress
     uint64_t first_pause_ms; // the first retry's pause

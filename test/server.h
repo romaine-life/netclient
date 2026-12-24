@@ -102,6 +102,7 @@ struct server {
     size_t live_count, live_cap;
     struct platform_thread *acceptor;
     bool stopping;
+    uint64_t slow_ms; // a pause before each MiB of a request's body that is read, set before a client asks; 0: none
 };
 
 struct conn {
@@ -209,6 +210,9 @@ static void conn_serve(void *arg) {
             ok = conn_line(c, &line);
         }
         for (size_t i = 0; ok && i < length; i++) {
+            if (srv->slow_ms > 0 && i % (1U << 20) == 0) {
+                netclient_pause_ms(srv->slow_ms);
+            }
             int b = conn_byte(c);
             ok = b >= 0;
             if (ok) {
