@@ -77,8 +77,8 @@ void netclient_fault_short(struct buf *out, const struct netclient_error *e);
 // sentence, or on Unix strerror lowercased. Whether it is a timeout. os.c, on ix/platform's calls.
 void netclient_os_reason(struct buf *out, long code);
 bool netclient_os_timeout(long code);
-// Whether DNS says there is no such name as host, rather than not answering. Asked after a lookup failed,
-// so the answer is in the OS's cache.
+// Whether DNS says there is no such name as host, rather than not answering. A lookup of its own, which nothing ends: asked
+// only after one that failed soon, so DNS answers.
 bool netclient_os_no_such_name(str host);
 // The syscall Go names: wsarecv, wsasend and connectex on Windows; read, write and connect elsewhere.
 extern const char netclient_read_op[], netclient_write_op[], netclient_connect_op[];
@@ -261,6 +261,7 @@ struct netclient_transfer {
     bool done;
     CURLcode result;
     bool watched; // registered with the cancel and the clock
+    uint64_t began;
 };
 
 // curl's failure as Go words it (fault.c); in_body is a failure part-way through an answer.

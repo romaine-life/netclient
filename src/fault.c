@@ -234,6 +234,9 @@ static void dialed(struct buf *out, CURLU *url, const char *ip, long port, str h
     buf_drop(&h);
 }
 
+// A name that doesn't exist is said within this, on a slow line too; where no DNS server answers, a lookup takes 5 s at least.
+static constexpr uint64_t fault_lookup_answered_ms = 3'000;
+
 // curl's failure as Go words it. in_body is a failure part-way through an answer.
 void netclient_transfer_fault(struct netclient_transfer *t, CURLcode code, bool in_body, struct netclient_error *err) {
     struct allocator *a = t->a;
@@ -259,7 +262,9 @@ void netclient_transfer_fault(struct netclient_transfer *t, CURLcode code, bool 
         // As Go's os error for a pipe that wouldn't open.
         netclient_fault(err, netclient_fault_dial, "open %s: %s", t->call->client->unix_socket.ptr, t->pipe_err.text);
     } else if (code == CURLE_COULDNT_RESOLVE_HOST) {
-        bool none = netclient_os_no_such_name(buf_str(&host));
+        // One that took longer wasn't answered, and asked again it would take as long, with no cancel to end it.
+        const bool answered = netclient_now_ms() - t->began < fault_lookup_answered_ms;
+        const bool none = answered && netclient_os_no_such_name(buf_str(&host));
         netclient_fault(err, netclient_fault_lookup, "dial tcp: lookup %.*s: %s", NETCLIENT_S(buf_str(&host)),
                         none ? "no such host" : "no DNS server answers for it");
         err->transient = !none; // a name that doesn't exist is no failing link
