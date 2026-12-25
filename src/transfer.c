@@ -527,6 +527,11 @@ STATUS enum status netclient_attempt(struct netclient_call *call, const struct n
     if (t->url == nullptr || t->easy == nullptr || t->multi == nullptr) {
         fault("curl: out of memory");
     }
+    // A lookup still under way as the transfer ends is let go of: curl's thread for it ends once DNS has answered or given up.
+    // Waited for, a cancel and the dial's limit would last as long as DNS, 10 s and more where no server answers, with the
+    // client's lock held.
+    (void)curl_multi_setopt(t->multi, CURLMOPT_QUICK_EXIT, 1L);
+    t->began = netclient_now_ms();
     if (transfer_setup(t, req, err) != status_ok) {
         netclient_transfer_free(t);
         return status_failed;
