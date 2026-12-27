@@ -210,7 +210,7 @@ Known differences from Go, left as they are:
 
 ```sh
 go test ./...
-bootstrap test ix/netclient=<this checkout>   # in an ix/ix checkout (its ix.md, §8.1)
+genesis part ix/netclient:<branch>   # from a pushed branch
 ```
 
 The tests run against local test servers (`test/server.h`, and `test/h2_test.c`'s TLS server
