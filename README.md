@@ -172,10 +172,11 @@ in what the socket has, not a record's length and then the rest. So nobody waits
 beside it. Nothing sends a close_notify, as the Rust's dropped stream
 didn't. `test/tls_test.c` checks it against a local mbedTLS server.
 
-**The server's end** (`netclient_tls_accept`, `src/tls_server.c`), for ix/serve where only one client
-may ask (kb ix-takes-no-anonymous-calls). It is the same stream, read, written and freed as a
+**The server's end** (`netclient_tls_accept`, `src/tls_server.c`), for ix/serve. It is the same stream, read, written and freed as a
 client's, once `netclient_tls_let_in` has done the handshake:
-- TLS 1.3 only. The client must show a certificate signed by the one CA given (no certificate between
+- TLS 1.3 only. The server shows its certificate and those that lead to its CA.
+- With `anybody` it is an ordinary https server's: no certificate is asked of a client.
+- Without it only one client may ask (kb ix-takes-no-anonymous-calls). It must show a certificate signed by the one CA given (no certificate between
   them), in date, for a client's use, with the one name given among its DNS names, exactly. Its
   subject isn't looked at, and nothing is resumed, so each connection shows it again.
 - Anything else fails in the handshake, with what the client did in `err` ("it showed no
