@@ -1,10 +1,10 @@
 // house: counter
-// The server's end of a TLS stream: what ix/serve answers through when only one named client may ask
-// (the AKS gateway; kb ix-takes-no-anonymous-calls). mbedTLS's server on a platform_stream, TLS 1.3
-// alone, with a certificate asked of the client in the handshake. It is let in only with one that the
-// one CA given signed itself, that is in date, for a client, and names the one client given. Anything
-// else ends in the handshake, before a byte of the client's own is read or any of ours is written.
-// No session is kept or resumed, so every connection shows its certificate.
+// The server's end of a TLS stream, for ix/serve: mbedTLS's server on a platform_stream, TLS 1.3 alone. It
+// is an ordinary https server's (options.anybody), or one that a single named client may ask (the AKS
+// gateway; kb ix-takes-no-anonymous-calls), with a certificate asked of it in the handshake. That one is
+// let in only with one that the one CA given signed itself, that is in date, for a client, and names the
+// one client given. Anything else ends in the handshake, before a byte of the client's own is read or any
+// of ours is written. No session is kept or resumed, so every connection shows its certificate.
 //
 // Also the certificate a server shows: a key of its own and a certificate it signs itself, which the
 // client pins, so no CA but the two ends' own is trusted anywhere between them.
@@ -14,6 +14,7 @@
 #undef MBEDTLS_THREADING_C
 #undef MBEDTLS_THREADING_ALT
 
+#include <base/dates.h>
 #include <mbedtls/oid.h>
 #include <mbedtls/platform_util.h>
 #include <psa/crypto.h>
@@ -80,16 +81,23 @@ STATUS static enum status server_certificate(str pem, str whose, mbedtls_x509_cr
 
 STATUS static enum status server_setup(struct netclient_tls_server *v, const struct netclient_tls_server_options *o,
                                        struct error *err) {
-    if (o->client_name.len == 0) {
+    if (o->anybody && (o->client_name.len > 0 || o->client_ca_pem.len > 0)) {
+        error_set(err, "a client is named where anybody may ask");
+        return status_failed;
+    }
+    if (!o->anybody && o->client_name.len == 0) {
         error_set(err, "no client is named");
         return status_failed;
     }
     buf_put(&v->client_name, o->client_name);
-    if (server_certificate(o->cert_pem, STR("the server's certificate"), &v->cert, err) != status_ok ||
-        server_certificate(o->client_ca_pem, STR("the client's CA"), &v->client_ca, err) != status_ok) {
+    if (netclient_tls_parse(&v->cert, o->cert_pem) != 0 || v->cert.raw.p == nullptr) {
+        error_set(err, "the server's certificate didn't read");
         return status_failed;
     }
-    if (mbedtls_x509_crt_get_ca_istrue(&v->client_ca) != 1) {
+    if (!o->anybody && server_certificate(o->client_ca_pem, STR("the client's CA"), &v->client_ca, err) != status_ok) {
+        return status_failed;
+    }
+    if (!o->anybody && mbedtls_x509_crt_get_ca_istrue(&v->client_ca) != 1) {
         error_set(err, "the client's CA isn't a CA's certificate");
         return status_failed;
     }
@@ -109,8 +117,12 @@ STATUS static enum status server_setup(struct netclient_tls_server *v, const str
     mbedtls_ssl_conf_min_tls_version(&v->config, MBEDTLS_SSL_VERSION_TLS1_3);
     mbedtls_ssl_conf_max_tls_version(&v->config, MBEDTLS_SSL_VERSION_TLS1_3);
     mbedtls_ssl_conf_tls13_key_exchange_modes(&v->config, MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_EPHEMERAL);
-    mbedtls_ssl_conf_authmode(&v->config, MBEDTLS_SSL_VERIFY_REQUIRED);
-    mbedtls_ssl_conf_ca_chain(&v->config, &v->client_ca, nullptr);
+    if (o->anybody) {
+        mbedtls_ssl_conf_authmode(&v->config, MBEDTLS_SSL_VERIFY_NONE);
+    } else {
+        mbedtls_ssl_conf_authmode(&v->config, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_ca_chain(&v->config, &v->client_ca, nullptr);
+    }
     return status_ok;
 }
 
@@ -146,6 +158,22 @@ void netclient_tls_server_free(struct netclient_tls_server *v) {
     ALLOC_DROP(alloc_heap(), v, 1);
 }
 
+enum status netclient_tls_certificate_ends(str pem, int64_t *ends, struct error *err) {
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt_init(&crt);
+    enum status st = netclient_crypto_start(err);
+    if (st == status_ok && (netclient_tls_parse(&crt, pem) != 0 || crt.raw.p == nullptr)) {
+        error_set(err, "the certificate didn't read");
+        st = status_failed;
+    }
+    if (st == status_ok) {
+        const mbedtls_x509_time *t = &crt.valid_to;
+        *ends = date_days(t->year, t->mon, t->day) * 86'400 + (int64_t)t->hour * 3'600 + (int64_t)t->min * 60 + t->sec;
+    }
+    mbedtls_x509_crt_free(&crt);
+    return st;
+}
+
 // --- A client's connection ---------------------------------------------------------------------------
 
 enum status netclient_tls_accept(struct platform_stream stream, const struct netclient_tls_server *server,
@@ -160,7 +188,9 @@ enum status netclient_tls_accept(struct platform_stream stream, const struct net
         netclient_tls_free(s);
         return status_failed;
     }
-    mbedtls_ssl_set_verify(&s->ssl, server_verify, s);
+    if (server->client_name.len > 0) {
+        mbedtls_ssl_set_verify(&s->ssl, server_verify, s);
+    }
     netclient_tls_attach(s, stream);
     *out = s;
     return status_ok;

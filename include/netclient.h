@@ -483,17 +483,19 @@ void netclient_tls_free(struct netclient_tls *s);
 
 // --- The server's end of a TLS stream -----------------------------------------------------------
 //
-// For ix/serve, where only one client may ask (kb ix-takes-no-anonymous-calls): TLS 1.3 on a
-// connection the caller accepted, which the client gets through only with a certificate that the one
-// CA named signed itself, in date, for a client's use, with client_name among its DNS names. Any other
-// client's connection ends in the handshake. Once it is done the stream is read, written, ended and
-// freed as a client's is.
+// For ix/serve: TLS 1.3 on a connection the caller accepted. With anybody it is an ordinary https
+// server's end, and each request says who asks. Without it one client alone may ask (kb
+// ix-takes-no-anonymous-calls), which gets through only with a certificate that the one CA named
+// signed itself, in date, for a client's use, with client_name among its DNS names: any other client's
+// connection ends in the handshake. Once it is done the stream is read, written, ended and freed as a
+// client's is.
 
 struct netclient_tls_server_options {
-    str cert_pem; // what the server shows: one certificate, and its key
+    str cert_pem; // what the server shows: its certificate, then those that lead to its CA, if any
     str key_pem;
-    str client_ca_pem; // the one CA whose clients are let in: one certificate
-    str client_name;   // the one client: a DNS name in its certificate, exactly
+    bool anybody;      // no certificate is asked of a client: the next two are empty
+    str client_ca_pem; // else the one CA whose clients are let in: one certificate
+    str client_name;   // and the one client: a DNS name in its certificate, exactly
 };
 
 struct netclient_tls_server;
@@ -503,6 +505,8 @@ struct netclient_tls_server;
 STATUS enum status netclient_tls_server_new(const struct netclient_tls_server_options *o,
                                             struct netclient_tls_server **out, struct error *err);
 void netclient_tls_server_free(struct netclient_tls_server *v);
+// When the first certificate in pem ends, Unix seconds: whoever shows one says in time that it wasn't renewed.
+STATUS enum status netclient_tls_certificate_ends(str pem, int64_t *ends, struct error *err);
 // The server's end on stream (still the caller's, to close after netclient_tls_free). Nothing is read
 // or written until the handshake.
 STATUS enum status netclient_tls_accept(struct platform_stream stream, const struct netclient_tls_server *server,
